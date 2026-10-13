@@ -1491,7 +1491,12 @@ void drawFrame() {
   if (cacheHit) {
     ++static_cache_hits;
     dirty = currentDynamic;
-    if (previous_dynamic_rect_valid && previous_dynamic_rect.valid) {
+    // Software dimming rewrites the whole framebuffer in place, and the detail page overwrites
+    // the panel, so in both cases the full static layer must be restored or it fades/goes stale.
+    const bool softwareDimming = display_state.brightness && display_state.brightness < 245;
+    if (softwareDimming || !previous_dynamic_rect_valid) {
+      includeRect(&dirty, 0, 0, kWidth, kHeight);
+    } else if (previous_dynamic_rect.valid) {
       includeRect(&dirty, previous_dynamic_rect.x0, previous_dynamic_rect.y0, previous_dynamic_rect.x1, previous_dynamic_rect.y1);
     }
     restoreRectFromStatic(dirty);
