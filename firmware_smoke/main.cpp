@@ -1603,6 +1603,10 @@ void drawFrame() {
     char bottomRange[18] = {};
     snprintf(bottomRange, sizeof(bottomRange), "%u%s", rangeValue, display_state.metricUnits ? "km" : "nm");
     drawCenteredScopeText(424, bottomRange, text, 2);
+    if (display_state.mapEnabled && display_state.rasterBackgroundReady && display_state.rasterBackground) {
+      // The Geoapify watermark is cropped out of the raster, so credit the map sources here.
+      drawCenteredScopeText(410, "GEOAPIFY / OSM", grid, 1);
+    }
     const uint16_t cardinalText = rgb888To565(display_state.cardinalLabelColor ? display_state.cardinalLabelColor : display_state.labelColor);
     const uint16_t ordinalText = rgb888To565(display_state.ordinalLabelColor ? display_state.ordinalLabelColor : display_state.labelColor);
     if (display_state.cardinalLabelsEnabled) {

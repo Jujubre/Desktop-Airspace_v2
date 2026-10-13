@@ -24,6 +24,11 @@ constexpr const char* kMapJsonPath = "/map_active.json";
 constexpr uint8_t kDynamicMapSchemaVersion = 14;
 constexpr uint16_t kStaticMapWidth = 480;
 constexpr uint16_t kStaticMapHeight = 480;
+// Geoapify stamps its watermark in the image corner, which the round screen cuts in half. Fetch a larger image
+// and keep only the centre; attribution is drawn on screen by the display instead.
+constexpr uint16_t kStaticMapCropMargin = 40;
+constexpr uint16_t kStaticMapFetchWidth = kStaticMapWidth + 2 * kStaticMapCropMargin;
+constexpr uint16_t kStaticMapFetchHeight = kStaticMapHeight + 2 * kStaticMapCropMargin;
 constexpr uint8_t kMaxFetchedAirportPoints = 24;
 
 const MapLineSegment kEastMedSegments[] = {
@@ -429,8 +434,8 @@ bool MapPackageManager::fetchStaticRasterMap(double centerLat, double centerLon,
   const uint8_t zoom = zoomForRange(centerLat, radiusNm);
   const char* styleParam = geoapifyStyleParam(style);
   String url = "https://maps.geoapify.com/v1/staticmap?style=" + String(styleParam);
-  url += "&width=" + String(kStaticMapWidth);
-  url += "&height=" + String(kStaticMapHeight);
+  url += "&width=" + String(kStaticMapFetchWidth);
+  url += "&height=" + String(kStaticMapFetchHeight);
   url += "&center=lonlat:" + String(centerLon, 6) + "," + String(centerLat, 6);
   url += "&zoom=" + String(zoom);
   url += "&format=png";
@@ -475,7 +480,7 @@ bool MapPackageManager::fetchStaticRasterMap(double centerLat, double centerLon,
   }
   uint8_t* payload = nullptr;
   size_t payloadLength = 0;
-  const bool readOk = readHttpPayloadBytesBounded(*http, &payload, &payloadLength, 420000, 12000, 1200);
+  const bool readOk = readHttpPayloadBytesBounded(*http, &payload, &payloadLength, 560000, 12000, 1200);
   http->end();
   delete http;
   delete client;
@@ -525,18 +530,22 @@ bool MapPackageManager::fetchStaticRasterMap(double centerLat, double centerLon,
     if (!rasterBackground_) free(decoded);
     return false;
   }
-  if (width != kStaticMapWidth || height != kStaticMapHeight) {
+  if (width != kStaticMapFetchWidth || height != kStaticMapFetchHeight) {
     status_ = "static map failed: png size " + String(width) + "x" + String(height);
     Serial.println(status_);
     free(rgb);
     if (!rasterBackground_) free(decoded);
     return false;
   }
-  for (size_t i = 0; i < static_cast<size_t>(kStaticMapWidth) * kStaticMapHeight; ++i) {
-    const uint8_t r = rgb[i * 3 + 0];
-    const uint8_t g = rgb[i * 3 + 1];
-    const uint8_t b = rgb[i * 3 + 2];
-    decoded[i] = static_cast<uint16_t>(((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3));
+  for (size_t y = 0; y < kStaticMapHeight; ++y) {
+    const uint8_t* src = rgb + ((y + kStaticMapCropMargin) * kStaticMapFetchWidth + kStaticMapCropMargin) * 3;
+    uint16_t* dst = decoded + y * kStaticMapWidth;
+    for (size_t x = 0; x < kStaticMapWidth; ++x) {
+      const uint8_t r = src[x * 3 + 0];
+      const uint8_t g = src[x * 3 + 1];
+      const uint8_t b = src[x * 3 + 2];
+      dst[x] = static_cast<uint16_t>(((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3));
+    }
   }
   free(rgb);
   rasterBackground_ = decoded;
