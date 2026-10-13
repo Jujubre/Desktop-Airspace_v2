@@ -31,3 +31,4 @@ monitor-*.log
 .DS_Store
 Thumbs.db
 /.vscode
+firmware/out.json
