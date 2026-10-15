@@ -1435,6 +1435,21 @@ void drawScopeBezel(uint16_t edge, uint16_t dim, uint16_t text, bool showOuterRa
   }
 }
 
+bool aircraftMatchesHighlight(const MicroRadarDisplayAircraft& aircraft) {
+  const char* wanted = display_state.highlightCallsign;
+  if (wanted[0] == ' ') return false;
+  auto matches = [wanted](const char* candidate) {
+    while (*candidate == ' ') ++candidate;
+    size_t i = 0;
+    for (; wanted[i] != ' '; ++i) {
+      if (toupper(static_cast<unsigned char>(candidate[i])) != toupper(static_cast<unsigned char>(wanted[i]))) return false;
+    }
+    while (candidate[i] == ' ') ++i;
+    return candidate[i] == ' ';
+  };
+  return matches(aircraft.label) || matches(aircraft.icao) || matches(aircraft.registration);
+}
+
 void drawFrame() {
   if (display_state.detailOpen) {
     const uint32_t currentDetailHash = detailLayerHash();
@@ -1469,6 +1484,7 @@ void drawFrame() {
   const uint16_t grid = scopeColor;
   const uint16_t sweep = rgb888To565(sweepRgb);
   const uint16_t aircraftYellow = rgb888To565(aircraftRgb);
+  const uint16_t highlightAircraft = rgb888To565(display_state.highlightColor);
   const uint16_t text = rgb888To565(labelRgb);
   const uint16_t detailText = rgb888To565(detailLabelRgb);
   const uint16_t altitudeText = rgb888To565(altitudeLabelRgb);
@@ -1648,7 +1664,9 @@ void drawFrame() {
           }
         }
       }
-      const uint16_t aircraftColor = display_state.aircraft[i].emergencyActive ? rgb565(255, 32, 32) : (display_state.aircraft[i].stale ? stale : aircraftYellow);
+      const uint16_t aircraftColor = display_state.aircraft[i].emergencyActive ? rgb565(255, 32, 32)
+                                     : aircraftMatchesHighlight(display_state.aircraft[i]) ? highlightAircraft
+                                     : (display_state.aircraft[i].stale ? stale : aircraftYellow);
       drawAircraftMarker(display_state.aircraft[i], aircraftColor);
       const bool labelsOff = display_state.aircraftLabelMode == 3;
       const bool showLabel = !labelsOff && (display_state.aircraft[i].selected || (display_state.labelDensity > 0 && i < display_state.labelDensity * 4));

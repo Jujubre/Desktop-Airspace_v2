@@ -105,6 +105,8 @@ bool ConfigManager::begin() {
   config_.crosshairColor = doc["crosshairColor"] | config_.crosshairColor;
   config_.cardinalLabelColor = doc["cardinalLabelColor"] | config_.labelColor;
   config_.ordinalLabelColor = doc["ordinalLabelColor"] | config_.labelColor;
+  config_.highlightCallsign = doc["highlightCallsign"] | "";
+  config_.highlightColor = doc["highlightColor"] | config_.highlightColor;
   config_.rangeRingLabelsEnabled = doc["rangeRingLabelsEnabled"] | config_.rangeRingLabelsEnabled;
   config_.brightness = doc["brightness"] | config_.brightness;
   config_.adminPasswordHash = doc["adminPasswordHash"] | "";
@@ -403,6 +405,8 @@ bool ConfigManager::saveAtomic(const AppConfig& config) {
   doc["crosshairColor"] = config.crosshairColor;
   doc["cardinalLabelColor"] = config.cardinalLabelColor;
   doc["ordinalLabelColor"] = config.ordinalLabelColor;
+  doc["highlightCallsign"] = config.highlightCallsign;
+  doc["highlightColor"] = config.highlightColor;
   doc["rangeRingLabelsEnabled"] = config.rangeRingLabelsEnabled;
   doc["brightness"] = config.brightness;
   doc["adminPasswordHash"] = config.adminPasswordHash;

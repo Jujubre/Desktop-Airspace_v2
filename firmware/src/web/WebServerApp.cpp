@@ -46,6 +46,13 @@ String colorToHex(uint32_t rgb) {
   return String(out);
 }
 
+String normalizeCallsign(String value) {
+  value.trim();
+  value.toUpperCase();
+  if (value.length() > 10) value.remove(10);
+  return value;
+}
+
 uint32_t parseColor(String value, uint32_t fallback) {
   value.trim();
   if (value.startsWith("#")) value.remove(0, 1);
@@ -134,6 +141,8 @@ void applyConfigImport(const JsonDocument& doc, AppConfig* cfg) {
   cfg->roadColor = jsonColor(doc["roadColor"], cfg->roadColor);
   cfg->airportColor = jsonColor(doc["airportColor"], cfg->airportColor);
   cfg->airportLabelColor = jsonColor(doc["airportLabelColor"], cfg->airportLabelColor);
+  cfg->highlightColor = jsonColor(doc["highlightColor"], cfg->highlightColor);
+  if (!doc["highlightCallsign"].isNull()) cfg->highlightCallsign = normalizeCallsign(doc["highlightCallsign"].as<String>());
   cfg->scopeBackgroundColor = jsonColor(doc["scopeBackgroundColor"], cfg->scopeBackgroundColor);
   cfg->scopeOutsideColor = jsonColor(doc["scopeOutsideColor"], cfg->scopeOutsideColor);
   cfg->mapCoastColor = jsonColor(doc["mapCoastColor"], cfg->mapCoastColor);
@@ -222,6 +231,7 @@ void applyStyleDefaults(AppConfig* cfg) {
   cfg->roadColor = defaults.roadColor;
   cfg->airportColor = defaults.airportColor;
   cfg->airportLabelColor = defaults.airportLabelColor;
+  cfg->highlightColor = defaults.highlightColor;
   cfg->scopeBackgroundColor = defaults.scopeBackgroundColor;
   cfg->scopeOutsideColor = defaults.scopeOutsideColor;
   cfg->mapCoastColor = defaults.mapCoastColor;
@@ -314,6 +324,7 @@ const char kEmbeddedPanel[] PROGMEM = R"HTML(
         <div class="row"><label>Provider</label><select id="providerMode" name="providerMode"><option value="auto">Automatic</option><option value="adsb_lol">ADSB.lol</option><option value="adsb_fi">ADSB.fi</option><option value="airplanes_live">Airplanes.live</option><option value="opensky">OpenSky</option></select></div>
         <div class="row"><label>Range</label><input id="rangeNm" name="rangeNm" type="number" min="5" max="320" step="5"></div>
         <div class="row"><label>Aircraft Labels</label><select id="aircraftLabelMode" name="aircraftLabelMode"><option value="basic">Callsign + altitude/speed</option><option value="callsign">Callsign only</option><option value="full">Full labels</option><option value="off">Off</option></select></div>
+        <div class="row"><label>Highlight Aircraft Callsign</label><input id="highlightCallsign" name="highlightCallsign" type="text" maxlength="10" placeholder="e.g. ELY001" autocomplete="off" spellcheck="false"></div>
       </div></section>
       <section><h2>Sizing</h2><div class="stack">
         <div class="row"><label>Aircraft Icon Size</label><input id="aircraftIconScale" name="aircraftIconScale" type="range" min="70" max="160"></div>
@@ -333,6 +344,7 @@ const char kEmbeddedPanel[] PROGMEM = R"HTML(
       </div></section>
       <section><h2>Colors</h2><div class="stack">
         <div class="row"><label>Aircraft Color</label><input id="aircraftColor" name="aircraftColor" type="color"></div>
+        <div class="row"><label>Aircraft Highlight Color</label><input id="highlightColor" name="highlightColor" type="color"></div>
         <div class="row"><label>Sweep Color</label><input id="sweepColor" name="sweepColor" type="color"></div>
         <div class="row"><label>Trail Color</label><input id="trailColor" name="trailColor" type="color"></div>
         <div class="row"><label>Flight Number Label Color</label><input id="labelColor" name="labelColor" type="color"></div>
@@ -455,6 +467,8 @@ async function refresh(){
       units.value=s.units||'nm';
       providerMode.value=s.providerMode||'auto';
       aircraftLabelMode.value=s.aircraftLabelMode||'basic';
+      if(document.activeElement!==highlightCallsign) highlightCallsign.value=s.highlightCallsign||'';
+      highlightColor.value=s.highlightColor||'#FF00FF';
       rangeNm.value=String(s.rangeNm||20);
       airportsEnabled.checked=!!s.airportsEnabled;
       airportLabelsEnabled.checked=s.airportLabelsEnabled!==false;
@@ -763,6 +777,8 @@ void WebServerApp::begin(ConfigManager* config, RadarEngine* radar, MapPackageMa
     doc["aircraftLabelMode"] = cfg.aircraftLabelMode == AircraftLabelMode::CallsignOnly
                                    ? "callsign"
                                    : cfg.aircraftLabelMode == AircraftLabelMode::Full ? "full" : cfg.aircraftLabelMode == AircraftLabelMode::Off ? "off" : "basic";
+    doc["highlightCallsign"] = cfg.highlightCallsign;
+    doc["highlightColor"] = colorToHex(cfg.highlightColor);
     doc["timeZone"] = cfg.timeZone;
     doc["geoapifyApiKey"] = cfg.geoapifyApiKey;
     doc["trailsEnabled"] = cfg.trailsEnabled;
@@ -1051,6 +1067,8 @@ void WebServerApp::begin(ConfigManager* config, RadarEngine* radar, MapPackageMa
     doc["aircraftLabelMode"] = cfg.aircraftLabelMode == AircraftLabelMode::CallsignOnly
                                    ? "callsign"
                                    : cfg.aircraftLabelMode == AircraftLabelMode::Full ? "full" : cfg.aircraftLabelMode == AircraftLabelMode::Off ? "off" : "basic";
+    doc["highlightCallsign"] = cfg.highlightCallsign;
+    doc["highlightColor"] = colorToHex(cfg.highlightColor);
     String out;
     serializeJson(doc, out);
     req->send(200, "application/json", out);
@@ -1237,6 +1255,8 @@ void WebServerApp::begin(ConfigManager* config, RadarEngine* radar, MapPackageMa
     if (req->hasParam("crosshairColor", true)) cfg.crosshairColor = parseColor(req->getParam("crosshairColor", true)->value(), cfg.crosshairColor);
     if (req->hasParam("cardinalLabelColor", true)) cfg.cardinalLabelColor = parseColor(req->getParam("cardinalLabelColor", true)->value(), cfg.cardinalLabelColor);
     if (req->hasParam("ordinalLabelColor", true)) cfg.ordinalLabelColor = parseColor(req->getParam("ordinalLabelColor", true)->value(), cfg.ordinalLabelColor);
+    if (req->hasParam("highlightColor", true)) cfg.highlightColor = parseColor(req->getParam("highlightColor", true)->value(), cfg.highlightColor);
+    if (req->hasParam("highlightCallsign", true)) cfg.highlightCallsign = normalizeCallsign(req->getParam("highlightCallsign", true)->value());
     if (req->hasParam("brightness", true)) cfg.brightness = static_cast<uint8_t>(req->getParam("brightness", true)->value().toInt());
     if (req->hasParam("units", true)) cfg.units = req->getParam("units", true)->value() == "metric" ? Units::Metric : Units::Nautical;
     if (req->hasParam("providerMode", true)) {

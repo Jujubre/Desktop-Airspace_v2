@@ -389,6 +389,8 @@ void RadarUi::tick() {
       state.crosshairColor = cfg.crosshairColor;
       state.cardinalLabelColor = cfg.cardinalLabelColor;
       state.ordinalLabelColor = cfg.ordinalLabelColor;
+      state.highlightColor = cfg.highlightColor;
+      copyText(state.highlightCallsign, sizeof(state.highlightCallsign), cfg.highlightCallsign);
       state.mapStyle = static_cast<uint8_t>(cfg.mapStyle);
       state.aircraftLabelMode = static_cast<uint8_t>(cfg.aircraftLabelMode);
       state.rasterBackgroundReady = maps_ && maps_->hasRasterBackground();

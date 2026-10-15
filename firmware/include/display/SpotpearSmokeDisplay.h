@@ -94,6 +94,8 @@ struct MicroRadarDisplayState {
   uint32_t crosshairColor;
   uint32_t cardinalLabelColor;
   uint32_t ordinalLabelColor;
+  uint32_t highlightColor;
+  char highlightCallsign[11];
   bool mapEnabled;
   bool airportsEnabled;
   bool airportLabelsEnabled;
