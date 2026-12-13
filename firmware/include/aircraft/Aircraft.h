@@ -59,6 +59,7 @@ struct Aircraft {
   OptionalField<String> routeDestination;
   FieldState routeProvenance {FieldState::Unavailable};
 
+  bool renderPositionValid {false};
   double renderX {0};
   double renderY {0};
   double interpolationStartX {0};

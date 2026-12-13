@@ -6,6 +6,7 @@
 
 #include "config/Config.h"
 #include "map/MapPackage.h"
+#include "network/WifiSetup.h"
 #include "providers/ProviderManager.h"
 #include "radar/RadarEngine.h"
 #include "ui/RadarUi.h"
@@ -32,6 +33,8 @@ class Application {
   MapPackageManager maps_;
   RadarUi ui_;
   WebServerApp web_;
+  WifiSetup wifi_;
+  uint32_t lastWifiConfigCheckMs_ {0};
   TaskHandle_t providerTaskHandle_ {nullptr};
   TaskHandle_t mapTaskHandle_ {nullptr};
   TaskHandle_t enrichmentTaskHandle_ {nullptr};

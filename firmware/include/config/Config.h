@@ -83,6 +83,8 @@ struct AppConfig {
   uint32_t ordinalLabelColor {0x28F26E};
   bool rangeRingLabelsEnabled {true};
   AircraftLabelMode aircraftLabelMode {AircraftLabelMode::Full};
+  String highlightCallsign;
+  uint32_t highlightColor {0xFF00FF};
   ProviderMode providerMode {ProviderMode::Automatic};
   String adminPasswordHash;
 };

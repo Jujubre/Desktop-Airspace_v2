@@ -1,3 +1,6 @@
+#ifdef MICRO_RADAR_NATIVE_RENDER
+#include "../firmware/tests/native/RendererHardware.h"
+#else
 #include <Arduino.h>
 
 #include "driver/gpio.h"
@@ -6,9 +9,11 @@
 #include "esp_lcd_panel_ops.h"
 #include "esp_lcd_panel_rgb.h"
 #include "esp_system.h"
+#endif
 
 #include "../firmware/include/display/SpotpearSmokeDisplay.h"
 #include "AircraftSprite.inc"
+#include "../firmware/include/aircraft/AircraftHighlight.h"
 
 #include <string.h>
 
@@ -18,23 +23,39 @@ constexpr int kHeight = 480;
 constexpr int kScopeRadius = 236;
 constexpr int kScopeEdgeRadius = 235;
 constexpr int kProjectionRadius = 232;
-constexpr const char* kRendererRevision = "layered-r13-ui-polish";
+constexpr const char* kRendererRevision = "layered-r21-motion-continuity";
 
+#ifndef MICRO_RADAR_NATIVE_RENDER
 constexpr gpio_num_t kSpiCs = GPIO_NUM_42;
 constexpr gpio_num_t kSpiSck = GPIO_NUM_2;
 constexpr gpio_num_t kSpiSda = GPIO_NUM_1;
 constexpr gpio_num_t kBacklight = GPIO_NUM_6;
 constexpr ledc_channel_t kBacklightChannel = LEDC_CHANNEL_0;
 constexpr ledc_timer_t kBacklightTimer = LEDC_TIMER_0;
+#endif
 
 esp_lcd_panel_handle_t panel = nullptr;
 uint16_t* framebuffer = nullptr;
 uint16_t* static_framebuffer = nullptr;
+uint16_t* scene_framebuffer = nullptr;
+uint16_t* scene_build_framebuffer = nullptr;
+MicroRadarDisplayState* scene_build_state = nullptr;
+bool scene_build_active = false;
+bool scene_build_publishing = false;
+bool scene_refresh_required = false;
+uint16_t scene_publish_row = 0;
+uint16_t scene_build_index = 0;
+uint16_t scene_build_copy_row = 0;
+uint32_t scene_build_hash = 0;
+uint32_t scene_build_style_hash = 0;
+uint32_t aircraft_steps = 0;
 uint16_t* flush_stripe = nullptr;
 uint16_t* dirty_framebuffer = nullptr;
 float sweep_angle = 0.0f;
 uint32_t last_sweep_ms = 0;
 MicroRadarDisplayState display_state = {};
+MicroRadarDisplayState* active_display_state = &display_state;
+inline MicroRadarDisplayState& displayState() { return *active_display_state; }
 bool output_rotation_enabled = true;
 uint8_t applied_brightness = 0;
 uint32_t frame_counter = 0;
@@ -45,8 +66,25 @@ bool static_cache_available = false;
 uint32_t static_cache_hits = 0;
 uint32_t static_cache_misses = 0;
 uint32_t static_cache_hash = 0;
+bool scene_cache_valid = false;
+uint32_t scene_cache_hash = 0;
+uint32_t scene_style_hash = 0;
+uint32_t last_scene_ms = 0;
+uint32_t scene_redraws = 0;
+volatile uint32_t lcd_frame_sequence = 0;
+uint32_t consumed_lcd_frame = 0;
+uint32_t last_frame_start_us = 0;
+uint32_t max_frame_gap_us = 0;
+uint32_t late_frames = 0;
+uint32_t last_scene_render_us = 0;
+uint32_t last_sweep_render_us = 0;
+uint32_t last_flush_us = 0;
+bool backlight_pwm_ready = false;
+uint8_t output_brightness = 255;
 bool detail_cache_valid = false;
 uint32_t detail_cache_hash = 0;
+bool setup_cache_valid = false;
+uint32_t setup_cache_hash = 0;
 float previous_sweep_angle = 0.0f;
 bool previous_sweep_valid = false;
 uint32_t partial_flushes = 0;
@@ -71,14 +109,17 @@ uint16_t rgb888To565(uint32_t rgb) {
 }
 
 uint16_t blend565(uint16_t bg, uint16_t fg, uint8_t alpha) {
-  const uint8_t inv = 255 - alpha;
-  const uint8_t br = ((bg >> 11) & 0x1F) << 3;
-  const uint8_t bgc = ((bg >> 5) & 0x3F) << 2;
-  const uint8_t bb = (bg & 0x1F) << 3;
-  const uint8_t fr = ((fg >> 11) & 0x1F) << 3;
-  const uint8_t fgc = ((fg >> 5) & 0x3F) << 2;
-  const uint8_t fb = (fg & 0x1F) << 3;
-  return rgb565((fr * alpha + br * inv) / 255, (fgc * alpha + bgc * inv) / 255, (fb * alpha + bb * inv) / 255);
+  if (alpha == 0) return bg;
+  if (alpha == 255) return fg;
+  // Separate red/blue by 16 bits so their weighted sums cannot overlap.
+  // 0..256 weights avoid six channel conversions and divisions per pixel.
+  const uint32_t weight = alpha + (alpha >> 7);
+  const uint32_t inverse = 256 - weight;
+  const uint32_t bgRB = (static_cast<uint32_t>(bg & 0xF800) << 5) | (bg & 0x001F);
+  const uint32_t fgRB = (static_cast<uint32_t>(fg & 0xF800) << 5) | (fg & 0x001F);
+  const uint32_t rb = (bgRB * inverse + fgRB * weight) >> 8;
+  const uint32_t green = ((bg & 0x07E0) * inverse + (fg & 0x07E0) * weight) >> 8;
+  return static_cast<uint16_t>(((rb >> 5) & 0xF800) | (green & 0x07E0) | (rb & 0x001F));
 }
 
 uint16_t boost565(uint16_t color, uint8_t percent) {
@@ -122,71 +163,92 @@ uint32_t hashBytes(uint32_t h, const void* data, size_t len) {
 
 uint32_t staticLayerHash() {
   uint32_t h = 2166136261UL;
-  const uint16_t mapCount = display_state.mapSegmentCount > MICRO_RADAR_MAX_DISPLAY_MAP_SEGMENTS ? MICRO_RADAR_MAX_DISPLAY_MAP_SEGMENTS : display_state.mapSegmentCount;
-  const uint8_t pointCount = display_state.mapPointCount > MICRO_RADAR_MAX_DISPLAY_MAP_POINTS ? MICRO_RADAR_MAX_DISPLAY_MAP_POINTS : display_state.mapPointCount;
-  h = hashBytes(h, &display_state.rangeNm, sizeof(display_state.rangeNm));
-  h = hashBytes(h, &display_state.aircraftRendered, sizeof(display_state.aircraftRendered));
-  h = hashBytes(h, &display_state.mapEnabled, sizeof(display_state.mapEnabled));
-  h = hashBytes(h, &display_state.airportsEnabled, sizeof(display_state.airportsEnabled));
-  h = hashBytes(h, &display_state.airportLabelsEnabled, sizeof(display_state.airportLabelsEnabled));
-  h = hashBytes(h, &display_state.rangeRingsEnabled, sizeof(display_state.rangeRingsEnabled));
-  h = hashBytes(h, &display_state.outerRangeRingEnabled, sizeof(display_state.outerRangeRingEnabled));
-  h = hashBytes(h, &display_state.scopeEdgeEnabled, sizeof(display_state.scopeEdgeEnabled));
-  h = hashBytes(h, &display_state.cardinalLabelsEnabled, sizeof(display_state.cardinalLabelsEnabled));
-  h = hashBytes(h, &display_state.ordinalLabelsEnabled, sizeof(display_state.ordinalLabelsEnabled));
-  h = hashBytes(h, &display_state.rangeRingLabelsEnabled, sizeof(display_state.rangeRingLabelsEnabled));
-  h = hashBytes(h, &display_state.crosshairEnabled, sizeof(display_state.crosshairEnabled));
-  h = hashBytes(h, &display_state.metricUnits, sizeof(display_state.metricUnits));
-  h = hashBytes(h, &display_state.lightTheme, sizeof(display_state.lightTheme));
-  h = hashBytes(h, &display_state.fontStyle, sizeof(display_state.fontStyle));
-  h = hashBytes(h, &display_state.displayRotation, sizeof(display_state.displayRotation));
-  h = hashBytes(h, &display_state.airportIconType, sizeof(display_state.airportIconType));
-  h = hashBytes(h, &display_state.airportLabelScale, sizeof(display_state.airportLabelScale));
-  h = hashBytes(h, &display_state.aircraftLabelSpacing, sizeof(display_state.aircraftLabelSpacing));
-  h = hashBytes(h, &display_state.rangeRingStyle, sizeof(display_state.rangeRingStyle));
-  h = hashBytes(h, &display_state.rangeRingThickness, sizeof(display_state.rangeRingThickness));
-  h = hashBytes(h, &display_state.scopeEdgeThickness, sizeof(display_state.scopeEdgeThickness));
-  h = hashBytes(h, &display_state.crosshairStyle, sizeof(display_state.crosshairStyle));
-  h = hashBytes(h, &display_state.crosshairThickness, sizeof(display_state.crosshairThickness));
-  h = hashBytes(h, &display_state.landColor, sizeof(display_state.landColor));
-  h = hashBytes(h, &display_state.waterColor, sizeof(display_state.waterColor));
-  h = hashBytes(h, &display_state.airportColor, sizeof(display_state.airportColor));
-  h = hashBytes(h, &display_state.airportLabelColor, sizeof(display_state.airportLabelColor));
-  h = hashBytes(h, &display_state.scopeBackgroundColor, sizeof(display_state.scopeBackgroundColor));
-  h = hashBytes(h, &display_state.scopeOutsideColor, sizeof(display_state.scopeOutsideColor));
-  h = hashBytes(h, &display_state.mapCoastColor, sizeof(display_state.mapCoastColor));
-  h = hashBytes(h, &display_state.mapBorderColor, sizeof(display_state.mapBorderColor));
-  h = hashBytes(h, &display_state.mapWaterLineColor, sizeof(display_state.mapWaterLineColor));
-  h = hashBytes(h, &display_state.rasterBackgroundReady, sizeof(display_state.rasterBackgroundReady));
-  h = hashBytes(h, &display_state.rasterBackgroundHash, sizeof(display_state.rasterBackgroundHash));
-  h = hashBytes(h, &display_state.mapBrightness, sizeof(display_state.mapBrightness));
-  h = hashBytes(h, &display_state.rangeRingColor, sizeof(display_state.rangeRingColor));
-  h = hashBytes(h, &display_state.crosshairColor, sizeof(display_state.crosshairColor));
-  h = hashBytes(h, &display_state.labelColor, sizeof(display_state.labelColor));
-  h = hashBytes(h, &display_state.cardinalLabelColor, sizeof(display_state.cardinalLabelColor));
-  h = hashBytes(h, &display_state.ordinalLabelColor, sizeof(display_state.ordinalLabelColor));
+  const uint16_t mapCount = displayState().mapSegmentCount > MICRO_RADAR_MAX_DISPLAY_MAP_SEGMENTS ? MICRO_RADAR_MAX_DISPLAY_MAP_SEGMENTS : displayState().mapSegmentCount;
+  const uint8_t pointCount = displayState().mapPointCount > MICRO_RADAR_MAX_DISPLAY_MAP_POINTS ? MICRO_RADAR_MAX_DISPLAY_MAP_POINTS : displayState().mapPointCount;
+  h = hashBytes(h, &displayState().rangeNm, sizeof(displayState().rangeNm));
+  h = hashBytes(h, &displayState().mapEnabled, sizeof(displayState().mapEnabled));
+  h = hashBytes(h, &displayState().airportsEnabled, sizeof(displayState().airportsEnabled));
+  h = hashBytes(h, &displayState().airportLabelsEnabled, sizeof(displayState().airportLabelsEnabled));
+  h = hashBytes(h, &displayState().rangeRingsEnabled, sizeof(displayState().rangeRingsEnabled));
+  h = hashBytes(h, &displayState().outerRangeRingEnabled, sizeof(displayState().outerRangeRingEnabled));
+  h = hashBytes(h, &displayState().scopeEdgeEnabled, sizeof(displayState().scopeEdgeEnabled));
+  h = hashBytes(h, &displayState().cardinalLabelsEnabled, sizeof(displayState().cardinalLabelsEnabled));
+  h = hashBytes(h, &displayState().ordinalLabelsEnabled, sizeof(displayState().ordinalLabelsEnabled));
+  h = hashBytes(h, &displayState().rangeRingLabelsEnabled, sizeof(displayState().rangeRingLabelsEnabled));
+  h = hashBytes(h, &displayState().crosshairEnabled, sizeof(displayState().crosshairEnabled));
+  h = hashBytes(h, &displayState().metricUnits, sizeof(displayState().metricUnits));
+  h = hashBytes(h, &displayState().lightTheme, sizeof(displayState().lightTheme));
+  h = hashBytes(h, &displayState().fontStyle, sizeof(displayState().fontStyle));
+  h = hashBytes(h, &displayState().displayRotation, sizeof(displayState().displayRotation));
+  h = hashBytes(h, &displayState().airportIconType, sizeof(displayState().airportIconType));
+  h = hashBytes(h, &displayState().airportLabelScale, sizeof(displayState().airportLabelScale));
+  h = hashBytes(h, &displayState().aircraftLabelSpacing, sizeof(displayState().aircraftLabelSpacing));
+  h = hashBytes(h, &displayState().rangeRingStyle, sizeof(displayState().rangeRingStyle));
+  h = hashBytes(h, &displayState().rangeRingThickness, sizeof(displayState().rangeRingThickness));
+  h = hashBytes(h, &displayState().scopeEdgeThickness, sizeof(displayState().scopeEdgeThickness));
+  h = hashBytes(h, &displayState().crosshairStyle, sizeof(displayState().crosshairStyle));
+  h = hashBytes(h, &displayState().crosshairThickness, sizeof(displayState().crosshairThickness));
+  h = hashBytes(h, &displayState().landColor, sizeof(displayState().landColor));
+  h = hashBytes(h, &displayState().waterColor, sizeof(displayState().waterColor));
+  h = hashBytes(h, &displayState().airportColor, sizeof(displayState().airportColor));
+  h = hashBytes(h, &displayState().airportLabelColor, sizeof(displayState().airportLabelColor));
+  h = hashBytes(h, &displayState().scopeBackgroundColor, sizeof(displayState().scopeBackgroundColor));
+  h = hashBytes(h, &displayState().scopeOutsideColor, sizeof(displayState().scopeOutsideColor));
+  h = hashBytes(h, &displayState().mapCoastColor, sizeof(displayState().mapCoastColor));
+  h = hashBytes(h, &displayState().mapBorderColor, sizeof(displayState().mapBorderColor));
+  h = hashBytes(h, &displayState().mapWaterLineColor, sizeof(displayState().mapWaterLineColor));
+  h = hashBytes(h, &displayState().rasterBackgroundReady, sizeof(displayState().rasterBackgroundReady));
+  h = hashBytes(h, &displayState().rasterBackgroundHash, sizeof(displayState().rasterBackgroundHash));
+  h = hashBytes(h, &displayState().mapBrightness, sizeof(displayState().mapBrightness));
+  h = hashBytes(h, &displayState().rangeRingColor, sizeof(displayState().rangeRingColor));
+  h = hashBytes(h, &displayState().crosshairColor, sizeof(displayState().crosshairColor));
+  h = hashBytes(h, &displayState().labelColor, sizeof(displayState().labelColor));
+  h = hashBytes(h, &displayState().cardinalLabelColor, sizeof(displayState().cardinalLabelColor));
+  h = hashBytes(h, &displayState().ordinalLabelColor, sizeof(displayState().ordinalLabelColor));
   h = hashBytes(h, &mapCount, sizeof(mapCount));
-  h = hashBytes(h, display_state.mapSegments, sizeof(MicroRadarDisplaySegment) * mapCount);
+  h = hashBytes(h, displayState().mapSegments, sizeof(MicroRadarDisplaySegment) * mapCount);
   h = hashBytes(h, &pointCount, sizeof(pointCount));
-  h = hashBytes(h, display_state.mapPoints, sizeof(MicroRadarDisplayMapPoint) * pointCount);
+  h = hashBytes(h, displayState().mapPoints, sizeof(MicroRadarDisplayMapPoint) * pointCount);
+  return h;
+}
+
+uint32_t aircraftLayerHash() {
+  uint32_t h = 2166136261UL;
+  const uint16_t count = min<uint16_t>(displayState().aircraftRendered, MICRO_RADAR_MAX_DISPLAY_AIRCRAFT);
+  h = hashBytes(h, &count, sizeof(count));
+  h = hashBytes(h, displayState().aircraft, sizeof(MicroRadarDisplayAircraft) * count);
+  h = hashBytes(h, &displayState().labelDensity, sizeof(displayState().labelDensity));
+  h = hashBytes(h, &displayState().aircraftLabelMode, sizeof(displayState().aircraftLabelMode));
+  h = hashBytes(h, &displayState().uiScale, sizeof(displayState().uiScale));
+  h = hashBytes(h, &displayState().aircraftIconScale, sizeof(displayState().aircraftIconScale));
+  h = hashBytes(h, &displayState().aircraftTextScale, sizeof(displayState().aircraftTextScale));
+  h = hashBytes(h, &displayState().labelBackplateOpacity, sizeof(displayState().labelBackplateOpacity));
+  h = hashBytes(h, &displayState().aircraftColor, sizeof(displayState().aircraftColor));
+  h = hashBytes(h, &displayState().highlightColor, sizeof(displayState().highlightColor));
+  h = hashBytes(h, displayState().highlightCallsign, sizeof(displayState().highlightCallsign));
+  h = hashBytes(h, &displayState().detailLabelColor, sizeof(displayState().detailLabelColor));
+  h = hashBytes(h, &displayState().altitudeLabelColor, sizeof(displayState().altitudeLabelColor));
+  h = hashBytes(h, &displayState().speedLabelColor, sizeof(displayState().speedLabelColor));
+  h = hashBytes(h, &displayState().trailColor, sizeof(displayState().trailColor));
+  h = hashBytes(h, &displayState().trailsEnabled, sizeof(displayState().trailsEnabled));
   return h;
 }
 
 uint32_t detailLayerHash() {
   uint32_t h = 2166136261UL;
-  h = hashBytes(h, &display_state.detailOpen, sizeof(display_state.detailOpen));
-  h = hashBytes(h, &display_state.fontStyle, sizeof(display_state.fontStyle));
-  h = hashBytes(h, &display_state.brightness, sizeof(display_state.brightness));
-  h = hashBytes(h, &display_state.scopeOutsideColor, sizeof(display_state.scopeOutsideColor));
-  h = hashBytes(h, &display_state.waterColor, sizeof(display_state.waterColor));
-  h = hashBytes(h, &display_state.labelColor, sizeof(display_state.labelColor));
-  h = hashBytes(h, &display_state.detailLabelColor, sizeof(display_state.detailLabelColor));
-  h = hashBytes(h, &display_state.detailBackgroundColor, sizeof(display_state.detailBackgroundColor));
-  h = hashBytes(h, &display_state.aircraftRendered, sizeof(display_state.aircraftRendered));
-  const uint16_t rendered = display_state.aircraftRendered > MICRO_RADAR_MAX_DISPLAY_AIRCRAFT ? MICRO_RADAR_MAX_DISPLAY_AIRCRAFT : display_state.aircraftRendered;
+  h = hashBytes(h, &displayState().detailOpen, sizeof(displayState().detailOpen));
+  h = hashBytes(h, &displayState().fontStyle, sizeof(displayState().fontStyle));
+  h = hashBytes(h, &displayState().brightness, sizeof(displayState().brightness));
+  h = hashBytes(h, &displayState().scopeOutsideColor, sizeof(displayState().scopeOutsideColor));
+  h = hashBytes(h, &displayState().waterColor, sizeof(displayState().waterColor));
+  h = hashBytes(h, &displayState().labelColor, sizeof(displayState().labelColor));
+  h = hashBytes(h, &displayState().detailLabelColor, sizeof(displayState().detailLabelColor));
+  h = hashBytes(h, &displayState().detailBackgroundColor, sizeof(displayState().detailBackgroundColor));
+  h = hashBytes(h, &displayState().aircraftRendered, sizeof(displayState().aircraftRendered));
+  const uint16_t rendered = displayState().aircraftRendered > MICRO_RADAR_MAX_DISPLAY_AIRCRAFT ? MICRO_RADAR_MAX_DISPLAY_AIRCRAFT : displayState().aircraftRendered;
   for (uint16_t i = 0; i < rendered; ++i) {
-    if (!display_state.aircraft[i].selected) continue;
-    h = hashBytes(h, &display_state.aircraft[i], sizeof(display_state.aircraft[i]));
+    if (!displayState().aircraft[i].selected) continue;
+    h = hashBytes(h, &displayState().aircraft[i], sizeof(displayState().aircraft[i]));
     return h;
   }
   return h;
@@ -200,6 +262,8 @@ struct DirtyRect {
   bool valid {false};
 };
 
+DirtyRect publication_rect;
+DirtyRect previous_scene_rect;
 DirtyRect previous_dynamic_rect;
 bool previous_dynamic_rect_valid = false;
 
@@ -245,35 +309,73 @@ void includeSweepRect(DirtyRect* r, float angleDeg, uint8_t widthDeg) {
 }
 
 void includeDynamicRect(DirtyRect* r, bool includeAircraft) {
-  includeRect(r, 112, 82, 368, 126);
-  if (display_state.sweepLineEnabled) {
-    const uint8_t width = display_state.sweepFadeWidthDeg ? display_state.sweepFadeWidthDeg : 24;
+  if (!displayState().wifiConnected || displayState().mapLoading) includeRect(r, 112, 82, 368, 126);
+  if (displayState().sweepLineEnabled) {
+    const uint8_t width = displayState().sweepFadeWidthDeg ? displayState().sweepFadeWidthDeg : 24;
     includeSweepRect(r, sweep_angle, width);
     if (previous_sweep_valid) includeSweepRect(r, previous_sweep_angle, width);
   }
   if (!includeAircraft) return;
-  const uint16_t rendered = display_state.aircraftRendered > MICRO_RADAR_MAX_DISPLAY_AIRCRAFT ? MICRO_RADAR_MAX_DISPLAY_AIRCRAFT : display_state.aircraftRendered;
+  const uint16_t rendered = displayState().aircraftRendered > MICRO_RADAR_MAX_DISPLAY_AIRCRAFT ? MICRO_RADAR_MAX_DISPLAY_AIRCRAFT : displayState().aircraftRendered;
   for (uint16_t i = 0; i < rendered; ++i) {
-    const int cx = 240 + display_state.aircraft[i].x;
-    const int cy = 240 + display_state.aircraft[i].y;
-    const int textScale = max(70, min(220, display_state.aircraftTextScale ? static_cast<int>(display_state.aircraftTextScale) : 100));
+    const int cx = 240 + displayState().aircraft[i].x;
+    const int cy = 240 + displayState().aircraft[i].y;
+    const int textScale = max(70, min(220, displayState().aircraftTextScale ? static_cast<int>(displayState().aircraftTextScale) : 100));
     const int labelHeight = max(28, (36 * textScale + 50) / 100);
     includeRect(r, cx - 70, cy - 70, cx + 225, cy + 70 + labelHeight);
-    if (display_state.trailsEnabled) {
-      const uint8_t trailCount = display_state.aircraft[i].trailCount > 8 ? 8 : display_state.aircraft[i].trailCount;
+    if (displayState().trailsEnabled) {
+      const uint8_t trailCount = displayState().aircraft[i].trailCount > 8 ? 8 : displayState().aircraft[i].trailCount;
       for (uint8_t j = 0; j < trailCount; ++j) {
-        const int tx = 240 + display_state.aircraft[i].trailX[j];
-        const int ty = 240 + display_state.aircraft[i].trailY[j];
+        const int tx = 240 + displayState().aircraft[i].trailX[j];
+        const int ty = 240 + displayState().aircraft[i].trailY[j];
         includeRect(r, tx - 8, ty - 8, tx + 9, ty + 9);
       }
     }
   }
 }
 
-void flushRect(const DirtyRect& rect) {
-  if (!rect.valid) {
-    esp_lcd_panel_draw_bitmap(panel, 0, 0, kWidth, kHeight, framebuffer);
-    ++full_flushes;
+// Damage is measured in screen coordinates, while both cached images are stored
+// in physical framebuffer coordinates after putPixel applies display rotation.
+DirtyRect physicalRect(const DirtyRect& logical) {
+  DirtyRect r = logical;
+  if (!r.valid) return r;
+  switch (displayState().displayRotation & 3) {
+    case 1:
+      r.x0 = kWidth - logical.y1; r.y0 = logical.x0;
+      r.x1 = kWidth - logical.y0; r.y1 = logical.x1;
+      break;
+    case 2:
+      r.x0 = kWidth - logical.x1; r.y0 = kHeight - logical.y1;
+      r.x1 = kWidth - logical.x0; r.y1 = kHeight - logical.y0;
+      break;
+    case 3:
+      r.x0 = logical.y0; r.y0 = kHeight - logical.x1;
+      r.x1 = logical.y1; r.y1 = kHeight - logical.x0;
+      break;
+  }
+  return r;
+}
+
+uint16_t scale565(uint16_t color, uint8_t brightness);
+
+void copyOutputPixels(uint16_t* out, const uint16_t* source, size_t count) {
+  if (output_brightness >= 250) {
+    memcpy(out, source, count * sizeof(uint16_t));
+  } else {
+    for (size_t i = 0; i < count; ++i) out[i] = scale565(source[i], output_brightness);
+  }
+}
+
+void flushRect(const DirtyRect& logical) {
+  DirtyRect rect = physicalRect(logical);
+  if (!rect.valid) includeRect(&rect, 0, 0, kWidth, kHeight);
+  // RGB panels keep their own framebuffer. Passing complete contiguous rows
+  // avoids packing into a second PSRAM buffer and the repeated stripe calls.
+  if (output_brightness >= 250 && (rect.x1 - rect.x0 >= kWidth / 2 ||
+      (rect.x1 - rect.x0) * (rect.y1 - rect.y0) > kDirtyBufferMaxPixels)) {
+    esp_lcd_panel_draw_bitmap(panel, 0, rect.y0, kWidth, rect.y1, framebuffer + rect.y0 * kWidth);
+    if (rect.y0 == 0 && rect.y1 == kHeight) ++full_flushes;
+    else ++partial_flushes;
     return;
   }
   const int x0 = max(0, min(kWidth, rect.x0));
@@ -286,7 +388,7 @@ void flushRect(const DirtyRect& rect) {
   const size_t pixels = static_cast<size_t>(w) * static_cast<size_t>(h);
   if (dirty_framebuffer && pixels <= kDirtyBufferMaxPixels) {
     for (int row = 0; row < h; ++row) {
-      memcpy(dirty_framebuffer + row * w, framebuffer + (y0 + row) * kWidth + x0, w * sizeof(uint16_t));
+      copyOutputPixels(dirty_framebuffer + row * w, framebuffer + (y0 + row) * kWidth + x0, w);
     }
     esp_lcd_panel_draw_bitmap(panel, x0, y0, x1, y1, dirty_framebuffer);
     ++partial_flushes;
@@ -302,7 +404,7 @@ void flushRect(const DirtyRect& rect) {
   for (int y = y0; y < y1; y += kStripeRows) {
     const int rows = min(kStripeRows, y1 - y);
     for (int row = 0; row < rows; ++row) {
-      memcpy(flush_stripe + row * w, framebuffer + (y + row) * kWidth + x0, w * sizeof(uint16_t));
+      copyOutputPixels(flush_stripe + row * w, framebuffer + (y + row) * kWidth + x0, w);
     }
     esp_lcd_panel_draw_bitmap(panel, x0, y, x1, y + rows, flush_stripe);
   }
@@ -310,8 +412,9 @@ void flushRect(const DirtyRect& rect) {
   ++stripe_flushes;
 }
 
-void restoreRectFromStatic(const DirtyRect& rect) {
-  if (!static_framebuffer || !rect.valid) return;
+void restoreRectFromCache(const DirtyRect& logical, const uint16_t* cache) {
+  if (!cache || !logical.valid) return;
+  const DirtyRect rect = physicalRect(logical);
   const int x0 = max(0, min(kWidth, rect.x0));
   const int y0 = max(0, min(kHeight, rect.y0));
   const int x1 = max(0, min(kWidth, rect.x1));
@@ -319,10 +422,11 @@ void restoreRectFromStatic(const DirtyRect& rect) {
   const int w = x1 - x0;
   if (w <= 0 || y1 <= y0) return;
   for (int row = y0; row < y1; ++row) {
-    memcpy(framebuffer + row * kWidth + x0, static_framebuffer + row * kWidth + x0, w * sizeof(uint16_t));
+    memcpy(framebuffer + row * kWidth + x0, cache + row * kWidth + x0, w * sizeof(uint16_t));
   }
 }
 
+#ifndef MICRO_RADAR_NATIVE_RENDER
 void initBacklight() {
   ledc_timer_config_t timer = {};
   timer.speed_mode = LEDC_LOW_SPEED_MODE;
@@ -330,7 +434,7 @@ void initBacklight() {
   timer.timer_num = kBacklightTimer;
   timer.freq_hz = 20000;
   timer.clk_cfg = LEDC_AUTO_CLK;
-  ledc_timer_config(&timer);
+  const esp_err_t timerResult = ledc_timer_config(&timer);
 
   ledc_channel_config_t channel = {};
   channel.gpio_num = kBacklight;
@@ -340,7 +444,7 @@ void initBacklight() {
   channel.timer_sel = kBacklightTimer;
   channel.duty = 255;
   channel.hpoint = 0;
-  ledc_channel_config(&channel);
+  backlight_pwm_ready = timerResult == ESP_OK && ledc_channel_config(&channel) == ESP_OK;
   applied_brightness = 255;
 }
 
@@ -352,6 +456,10 @@ void applyBacklightBrightness(uint8_t brightness) {
   ledc_update_duty(LEDC_LOW_SPEED_MODE, kBacklightChannel);
 }
 
+#else
+void applyBacklightBrightness(uint8_t) {}
+#endif
+
 uint16_t scale565(uint16_t color, uint8_t brightness) {
   if (brightness >= 250) return color;
   const uint8_t r = ((color >> 11) & 0x1F) << 3;
@@ -360,14 +468,19 @@ uint16_t scale565(uint16_t color, uint8_t brightness) {
   return rgb565((r * brightness) / 255, (g * brightness) / 255, (b * brightness) / 255);
 }
 
-void applySoftwareBrightnessFallback(uint8_t brightness) {
-  if (brightness >= 245) return;
-  const uint32_t count = kWidth * kHeight;
-  for (uint32_t i = 0; i < count; ++i) {
-    framebuffer[i] = scale565(framebuffer[i], brightness);
-  }
+void setOutputBrightness(uint8_t brightness) {
+  // PWM is the normal brightness control on this board. If it is unavailable,
+  // scale transfer pixels only; cached/working images always stay unmodified.
+  output_brightness = backlight_pwm_ready ? 255 : brightness;
 }
 
+void flushFullFrame() {
+  DirtyRect rect;
+  includeRect(&rect, 0, 0, kWidth, kHeight);
+  flushRect(rect);
+}
+
+#ifndef MICRO_RADAR_NATIVE_RENDER
 void write9(bool data_bit, uint8_t value) {
   gpio_set_level(kSpiCs, 0);
   gpio_set_level(kSpiSck, 0);
@@ -483,6 +596,11 @@ void initSt7701() {
   }
 }
 
+bool IRAM_ATTR onLcdFrameDone(esp_lcd_panel_handle_t, esp_lcd_rgb_panel_event_data_t*, void*) {
+  ++lcd_frame_sequence;
+  return false;
+}
+
 bool initRgbPanel() {
   esp_lcd_rgb_panel_config_t config = {};
   config.clk_src = LCD_CLK_SRC_PLL160M;
@@ -509,6 +627,7 @@ bool initRgbPanel() {
     config.data_gpio_nums[i] = pins[i];
   }
   config.flags.fb_in_psram = 1;
+  config.on_frame_trans_done = onLcdFrameDone;
 
   esp_err_t err = esp_lcd_new_rgb_panel(&config, &panel);
   Serial.printf("esp_lcd_new_rgb_panel: %s\n", esp_err_to_name(err));
@@ -521,12 +640,14 @@ bool initRgbPanel() {
   return err == ESP_OK;
 }
 
+#endif
+
 void putPixel(int x, int y, uint16_t color) {
   if (x < 0 || x >= kWidth || y < 0 || y >= kHeight) return;
   const int ox = x;
   const int oy = y;
   if (output_rotation_enabled) {
-    switch (display_state.displayRotation & 0x03) {
+    switch (displayState().displayRotation & 0x03) {
       case 1:
         x = kWidth - 1 - oy;
         y = ox;
@@ -551,7 +672,7 @@ void blendPixel(int x, int y, uint16_t color, uint8_t alpha) {
   const int ox = x;
   const int oy = y;
   if (output_rotation_enabled) {
-    switch (display_state.displayRotation & 0x03) {
+    switch (displayState().displayRotation & 0x03) {
       case 1:
         x = kWidth - 1 - oy;
         y = ox;
@@ -783,17 +904,40 @@ void drawFilledTriangle(int x0, int y0, int x1, int y1, int x2, int y2, uint16_t
 }
 
 void drawFilledTriangleAlpha(int x0, int y0, int x1, int y1, int x2, int y2, uint16_t color, uint8_t alpha) {
-  const int minX = max(0, min(x0, min(x1, x2)));
-  const int maxX = min(kWidth - 1, max(x0, max(x1, x2)));
+  if (edge(x0, y0, x1, y1, x2, y2) == 0 || alpha == 0) return;
+  const int xs[] = {x0, x1, x2};
+  const int ys[] = {y0, y1, y2};
   const int minY = max(0, min(y0, min(y1, y2)));
   const int maxY = min(kHeight - 1, max(y0, max(y1, y2)));
+  // Intersect each scanline with the triangle. Only covered pixels are visited;
+  // the old bounding-box rasterizer scanned mostly empty space for radar rays.
   for (int y = minY; y <= maxY; ++y) {
-    for (int x = minX; x <= maxX; ++x) {
-      const int e0 = edge(x0, y0, x1, y1, x, y);
-      const int e1 = edge(x1, y1, x2, y2, x, y);
-      const int e2 = edge(x2, y2, x0, y0, x, y);
-      if ((e0 >= 0 && e1 >= 0 && e2 >= 0) || (e0 <= 0 && e1 <= 0 && e2 <= 0)) blendPixel(x, y, color, alpha);
+    int minNum = 0, maxNum = 0, minDen = 1, maxDen = 1;
+    bool found = false;
+    const auto include = [&](int num, int den) {
+      if (den < 0) { num = -num; den = -den; }
+      if (!found || static_cast<int64_t>(num) * minDen < static_cast<int64_t>(minNum) * den) {
+        minNum = num; minDen = den;
+      }
+      if (!found || static_cast<int64_t>(num) * maxDen > static_cast<int64_t>(maxNum) * den) {
+        maxNum = num; maxDen = den;
+      }
+      found = true;
+    };
+    for (int i = 0; i < 3; ++i) {
+      const int j = (i + 1) % 3;
+      if (y < min(ys[i], ys[j]) || y > max(ys[i], ys[j])) continue;
+      const int dy = ys[j] - ys[i];
+      if (dy == 0) {
+        include(xs[i], 1); include(xs[j], 1);
+      } else {
+        include(xs[i] * dy + (y - ys[i]) * (xs[j] - xs[i]), dy);
+      }
     }
+    if (!found) continue;
+    const int first = max(0, minNum >= 0 ? (minNum + minDen - 1) / minDen : minNum / minDen);
+    const int last = min(kWidth - 1, maxNum >= 0 ? maxNum / maxDen : (maxNum - maxDen + 1) / maxDen);
+    for (int x = first; x <= last; ++x) blendPixel(x, y, color, alpha);
   }
 }
 
@@ -866,8 +1010,8 @@ void drawSweepTrail(float angle, uint16_t color, uint8_t widthDeg) {
 }
 
 void drawCrosshair(uint16_t color) {
-  const uint8_t thickness = max(1, min(5, static_cast<int>(display_state.crosshairThickness)));
-  if (display_state.crosshairStyle == 1) {
+  const uint8_t thickness = max(1, min(5, static_cast<int>(displayState().crosshairThickness)));
+  if (displayState().crosshairStyle == 1) {
     drawDashedLineAlpha(240, 14, 240, 466, color, 100, 10, 10);
     drawDashedLineAlpha(14, 240, 466, 240, color, 100, 10, 10);
     if (thickness > 1) {
@@ -948,6 +1092,11 @@ uint8_t glyphRow(char c, int row) {
     case '.': { static const uint8_t g[] = {0x00,0x00,0x00,0x00,0x00,0x0C,0x0C}; return g[row]; }
     case '/': { static const uint8_t g[] = {0x01,0x02,0x02,0x04,0x08,0x08,0x10}; return g[row]; }
     case ':': { static const uint8_t g[] = {0x00,0x0C,0x0C,0x00,0x0C,0x0C,0x00}; return g[row]; }
+    case '"': { static const uint8_t g[] = {0x0A,0x0A,0x0A,0x00,0x00,0x00,0x00}; return g[row]; }
+    case '\'': { static const uint8_t g[] = {0x04,0x04,0x08,0x00,0x00,0x00,0x00}; return g[row]; }
+    case '_': { static const uint8_t g[] = {0x00,0x00,0x00,0x00,0x00,0x00,0x1F}; return g[row]; }
+    case '(': { static const uint8_t g[] = {0x02,0x04,0x08,0x08,0x08,0x04,0x02}; return g[row]; }
+    case ')': { static const uint8_t g[] = {0x08,0x04,0x02,0x02,0x02,0x04,0x08}; return g[row]; }
     case '>': { static const uint8_t g[] = {0x10,0x08,0x04,0x02,0x04,0x08,0x10}; return g[row]; }
     case '<': { static const uint8_t g[] = {0x01,0x02,0x04,0x08,0x04,0x02,0x01}; return g[row]; }
     default: return 0;
@@ -956,7 +1105,7 @@ uint8_t glyphRow(char c, int row) {
 
 uint8_t styledGlyphRow(char c, int row) {
   c = c >= 'a' && c <= 'z' ? c - 32 : c;
-  const uint8_t style = display_state.fontStyle > 2 ? 0 : display_state.fontStyle;
+  const uint8_t style = displayState().fontStyle > 2 ? 0 : displayState().fontStyle;
   if (style == 1) {
     switch (c) {
       case 'A': { static const uint8_t g[] = {0x04,0x0A,0x11,0x1F,0x11,0x11,0x11}; return g[row]; }
@@ -1044,7 +1193,7 @@ uint8_t styledGlyphRow(char c, int row) {
 
 uint8_t glyphPixelWidth(char c) {
   c = c >= 'a' && c <= 'z' ? c - 32 : c;
-  const uint8_t style = display_state.fontStyle > 2 ? 0 : display_state.fontStyle;
+  const uint8_t style = displayState().fontStyle > 2 ? 0 : displayState().fontStyle;
   if (style != 1) return 5;
   switch (c) {
     case 'I':
@@ -1066,7 +1215,7 @@ uint8_t glyphPixelWidth(char c) {
 }
 
 uint8_t textAdvance(char c) {
-  const uint8_t style = display_state.fontStyle > 2 ? 0 : display_state.fontStyle;
+  const uint8_t style = displayState().fontStyle > 2 ? 0 : displayState().fontStyle;
   return glyphPixelWidth(c) + (style == 1 ? 1 : 1);
 }
 
@@ -1087,7 +1236,7 @@ void drawGlyphCell(int x, int y, int w, int h, uint16_t color, uint8_t style) {
 }
 
 void drawChar(int x, int y, char c, uint16_t color, int scale = 1) {
-  const uint8_t style = display_state.fontStyle > 2 ? 0 : display_state.fontStyle;
+  const uint8_t style = displayState().fontStyle > 2 ? 0 : displayState().fontStyle;
   const uint8_t width = glyphPixelWidth(c);
   for (int row = 0; row < 7; ++row) {
     const uint8_t bits = styledGlyphRow(c, row);
@@ -1133,7 +1282,7 @@ void drawCharPercent(int x, int y, char c, uint16_t color, uint8_t scalePercent)
   const int glyphW = glyphPixelWidth(c);
   const int sx = max(1, (glyphW * static_cast<int>(scalePercent) + 50) / 100);
   const int sy = max(1, (7 * static_cast<int>(scalePercent) + 50) / 100);
-  const uint8_t style = display_state.fontStyle > 2 ? 0 : display_state.fontStyle;
+  const uint8_t style = displayState().fontStyle > 2 ? 0 : displayState().fontStyle;
   for (int yy = 0; yy < sy; ++yy) {
     const int srcRow = min(6, yy * 7 / sy);
     const uint8_t bits = styledGlyphRow(c, srcRow);
@@ -1205,9 +1354,9 @@ void drawScopeText(int x, int y, const char* value, uint16_t color, int scale = 
 void drawStatusOverlay() {
   const char* value = nullptr;
   uint16_t color = rgb565(255, 34, 34);
-  if (!display_state.wifiConnected) {
+  if (!displayState().wifiConnected) {
     value = "NO WIFI";
-  } else if (display_state.mapLoading) {
+  } else if (displayState().mapLoading) {
     value = "MAP LOADING";
     color = rgb565(255, 214, 48);
   }
@@ -1272,7 +1421,7 @@ void drawAircraftMarker(const MicroRadarDisplayAircraft& ac, uint16_t color) {
   const int cx = 240 + ac.x;
   const int cy = 240 + ac.y;
   if (cx < -42 || cx >= kWidth + 42 || cy < -42 || cy >= kHeight + 42) return;
-  const float scale = max(0.70f, min(1.60f, display_state.aircraftIconScale ? display_state.aircraftIconScale / 100.0f : display_state.uiScale / 100.0f));
+  const float scale = max(0.70f, min(1.60f, displayState().aircraftIconScale ? displayState().aircraftIconScale / 100.0f : displayState().uiScale / 100.0f));
 
   const uint8_t iconType = ac.iconType < (sizeof(kAircraftSprites) / sizeof(kAircraftSprites[0])) ? ac.iconType : AIRCRAFT_ICON_NARROW_JET;
   const AircraftSpriteDef& sprite = kAircraftSprites[iconType];
@@ -1348,10 +1497,10 @@ void drawDetailTextLine(int x, int y, const char* label, const char* value, uint
 }
 
 void drawAircraftDetailPage() {
-  const uint16_t bg = rgb888To565(display_state.scopeOutsideColor);
-  const uint16_t panelBg = rgb888To565(display_state.detailBackgroundColor);
-  const uint16_t accent = rgb888To565(display_state.labelColor);
-  const uint16_t detail = rgb888To565(display_state.detailLabelColor);
+  const uint16_t bg = rgb888To565(displayState().scopeOutsideColor);
+  const uint16_t panelBg = rgb888To565(displayState().detailBackgroundColor);
+  const uint16_t accent = rgb888To565(displayState().labelColor);
+  const uint16_t detail = rgb888To565(displayState().detailLabelColor);
   const uint16_t emergencyRed = rgb565(255, 32, 32);
   const uint16_t muted = rgb565(118, 146, 136);
   for (int y = 0; y < kHeight; ++y) {
@@ -1365,9 +1514,9 @@ void drawAircraftDetailPage() {
   drawCircleAlpha(240, 240, 176, detail, 22);
   drawCircleAlpha(240, 240, 118, detail, 18);
   const MicroRadarDisplayAircraft* selected = nullptr;
-  for (uint16_t i = 0; i < display_state.aircraftRendered && i < MICRO_RADAR_MAX_DISPLAY_AIRCRAFT; ++i) {
-    if (display_state.aircraft[i].selected) {
-      selected = &display_state.aircraft[i];
+  for (uint16_t i = 0; i < displayState().aircraftRendered && i < MICRO_RADAR_MAX_DISPLAY_AIRCRAFT; ++i) {
+    if (displayState().aircraft[i].selected) {
+      selected = &displayState().aircraft[i];
       break;
     }
   }
@@ -1421,7 +1570,7 @@ void drawAircraftDetailPage() {
 
 void drawScopeBezel(uint16_t edge, uint16_t dim, uint16_t text, bool showOuterRangeRing, bool showScopeEdge) {
   if (!showScopeEdge) return;
-  const uint8_t thickness = max<uint8_t>(1, min<uint8_t>(5, display_state.scopeEdgeThickness ? display_state.scopeEdgeThickness : 1));
+  const uint8_t thickness = max<uint8_t>(1, min<uint8_t>(5, displayState().scopeEdgeThickness ? displayState().scopeEdgeThickness : 1));
   drawThickCircleAlpha(240, 240, kScopeEdgeRadius, rgb565(0, 0, 0), 170, thickness + 1);
   drawThickCircleAlpha(240, 240, kScopeEdgeRadius - 1, edge, 150, thickness);
   if (showOuterRangeRing) drawCircleAlpha(240, 240, kProjectionRadius, edge, 65);
@@ -1435,37 +1584,269 @@ void drawScopeBezel(uint16_t edge, uint16_t dim, uint16_t text, bool showOuterRa
   }
 }
 
-void drawFrame() {
-  if (display_state.detailOpen) {
-    const uint32_t currentDetailHash = detailLayerHash();
-    applyBacklightBrightness(display_state.brightness ? display_state.brightness : 255);
-    if (!detail_cache_valid || detail_cache_hash != currentDetailHash) {
-      drawAircraftDetailPage();
-      applySoftwareBrightnessFallback(display_state.brightness ? display_state.brightness : 255);
-      esp_lcd_panel_draw_bitmap(panel, 0, 0, kWidth, kHeight, framebuffer);
-      detail_cache_hash = currentDetailHash;
-      detail_cache_valid = true;
-      ++full_flushes;
+void drawSetupPage() {
+  // Use readable fixed colors even if the user's radar palette is very dim.
+  const uint16_t bg = rgb565(3, 16, 20);
+  const uint16_t text = rgb565(229, 245, 240);
+  const uint16_t accent = rgb565(66, 225, 166);
+  const uint16_t muted = rgb565(152, 180, 182);
+  for (int y = 0; y < kHeight; ++y) {
+    for (int x = 0; x < kWidth; ++x) putPixel(x, y, bg);
+  }
+  drawCircleAlpha(240, 240, 234, accent, 150);
+  drawCenteredText(48, "SETUP", accent, 3);
+  char connection[80] = {};
+  if (displayState().wifiConnected) {
+    snprintf(connection, sizeof(connection), "CONNECTE A \"%s\"", displayState().wifiSsid);
+  } else if (displayState().wifiConnecting) {
+    snprintf(connection, sizeof(connection), "CONNEXION A \"%s\" EN COURS", displayState().wifiSsid);
+  } else {
+    snprintf(connection, sizeof(connection), "MODE CONFIGURATION");
+  }
+  drawCenteredText(90, connection, muted, 1);
+  drawCenteredText(120, "CONNECT PHONE TO", text, 1);
+  drawCenteredText(144, "DesktopAirspace-Setup", accent, 2);
+  drawCenteredText(175, displayState().setupApReady ? "NO PASSWORD / NO INTERNET IS NORMAL" : "HOTSPOT FAILED - TAP START BELOW", muted, 1);
+  drawCenteredText(204, "OPEN IN YOUR BROWSER", text, 1);
+  char url[32] = {};
+  snprintf(url, sizeof(url), "http://%s", displayState().setupIp);
+  drawCenteredText(226, displayState().setupApReady ? url : "HOTSPOT UNAVAILABLE", accent, 2);
+  if (displayState().wifiConnected) {
+    snprintf(url, sizeof(url), "ON YOUR WI-FI: %s", displayState().stationIp);
+    drawCenteredText(263, url, muted, 1);
+  } else {
+    drawCenteredText(263, "SETUP TAB: SAVE NEW WI-FI", muted, 1);
+  }
+  drawCenteredText(279, "POWERED BY GEOAPIFY / (C) OPENMAPTILES", muted, 1);
+  drawCenteredText(291, "(C) OPENSTREETMAP CONTRIBUTORS", muted, 1);
+  fillRoundRectAlpha(100, 302, 280, 48, 12, rgb565(16, 68, 59), 255);
+  drawCenteredText(319, "START SETUP WI-FI", text, 2);
+  fillRoundRectAlpha(100, 360, 280, 48, 12, rgb565(23, 43, 51), 255);
+  drawCenteredText(377, displayState().savedWifiAvailable ? "RETRY SAVED WI-FI" : "NO SAVED WI-FI", muted, 2);
+  drawCenteredText(430, "BACK", accent, 2);
+}
+
+void drawAircraftLayer(uint16_t first, uint16_t last) {
+  const bool light = displayState().lightTheme;
+  const uint16_t aircraftYellow = rgb888To565(displayState().aircraftColor);
+  const uint16_t stale = rgb565(120, 125, 120);
+  const uint16_t trail = rgb888To565(displayState().trailColor);
+  const uint16_t text = rgb888To565(displayState().labelColor);
+  const uint16_t amber = text;
+  const uint16_t altitudeText = rgb888To565(displayState().altitudeLabelColor);
+  const uint16_t speedText = rgb888To565(displayState().speedLabelColor);
+  for (uint16_t i = first; i < last; ++i) {
+      if (displayState().trailsEnabled) {
+        const uint8_t trailCount = displayState().aircraft[i].trailCount > 8 ? 8 : displayState().aircraft[i].trailCount;
+        for (uint8_t j = 0; j < trailCount; ++j) {
+          const int tx = 240 + displayState().aircraft[i].trailX[j];
+          const int ty = 240 + displayState().aircraft[i].trailY[j];
+          if (tx > 20 && tx < 460 && ty > 20 && ty < 460) {
+            drawFilledCircleAlpha(tx, ty, j < 3 ? 3 : 2, trail, j < 3 ? 130 : 80);
+            if (j < 2) drawCircleAlpha(tx, ty, 4 - j, trail, 80);
+          }
+        }
+      }
+      const auto& aircraft = displayState().aircraft[i];
+      const bool highlighted = micro_radar::aircraftMatchesHighlight(displayState().highlightCallsign, aircraft.label, aircraft.icao, aircraft.registration);
+      const uint16_t aircraftColor = aircraft.emergencyActive ? rgb565(255, 32, 32)
+                                      : aircraft.stale ? stale
+                                      : highlighted ? rgb888To565(displayState().highlightColor) : aircraftYellow;
+      drawAircraftMarker(displayState().aircraft[i], aircraftColor);
+      const bool labelsOff = displayState().aircraftLabelMode == 3;
+      const bool showLabel = !labelsOff && (displayState().aircraft[i].selected || (displayState().labelDensity > 0 && i < displayState().labelDensity * 4));
+      if (showLabel && displayState().aircraft[i].label[0] != '\0') {
+        const float iconScale = max(0.70f, min(1.60f, displayState().aircraftIconScale ? displayState().aircraftIconScale / 100.0f : displayState().uiScale / 100.0f));
+        const uint8_t textScale = max(70, min(220, displayState().aircraftTextScale ? static_cast<int>(displayState().aircraftTextScale) : 100));
+        const int lineStep = max(8, (10 * static_cast<int>(textScale) + 50) / 100);
+        const int iconX = 240 + displayState().aircraft[i].x;
+        const int iconY = 240 + displayState().aircraft[i].y;
+        const int labelAnchorOffsetPx = max(12, min(60, static_cast<int>(displayState().aircraftLabelSpacing ? displayState().aircraftLabelSpacing : 28)));
+        int lx = iconX + static_cast<int>(labelAnchorOffsetPx * iconScale);
+        int ly = iconY - 16;
+        ly = max(34, min(418, ly));
+        if (lx > 36 && lx < 468 && ly > 36 && ly < 420) {
+          const bool fullLabels = displayState().aircraftLabelMode == 2;
+          const bool basicLabels = displayState().aircraftLabelMode == 1 || displayState().aircraft[i].selected;
+          const int detailLines = (basicLabels || fullLabels)
+                                      ? (displayState().aircraft[i].altitudeFt > 0 && displayState().aircraft[i].speedKt > 0 ? 2 : 1)
+                                      : 0;
+          drawLabelBackplate(lx, ly, displayState().aircraft[i].label, textScale, detailLines, displayState().aircraft[i].selected, light,
+                             displayState().labelBackplateOpacity);
+          drawLineAlpha(iconX + static_cast<int>(24 * iconScale), iconY, lx - 7, ly + 6,
+                        displayState().aircraft[i].emergencyActive ? rgb565(255, 32, 32) : (displayState().aircraft[i].selected ? amber : text), displayState().aircraft[i].selected ? 135 : 70);
+          const uint16_t primaryLabelColor = displayState().aircraft[i].emergencyActive ? rgb565(255, 32, 32) : (displayState().aircraft[i].selected ? amber : text);
+          drawTextSoftPercent(lx, ly, displayState().aircraft[i].label, primaryLabelColor, textScale);
+          if (basicLabels || fullLabels) {
+            char altitude[10] = {};
+            char speed[10] = {};
+            if (displayState().aircraft[i].altitudeFt > 0) snprintf(altitude, sizeof(altitude), "FL%u", static_cast<unsigned>(displayState().aircraft[i].altitudeFt / 100));
+            if (displayState().aircraft[i].speedKt > 0) snprintf(speed, sizeof(speed), "%uKT", static_cast<unsigned>(displayState().aircraft[i].speedKt));
+            const uint16_t emergencyText = rgb565(255, 32, 32);
+            if (altitude[0] != '\0') drawTextSoftPercent(lx, ly + lineStep, altitude,
+                                                          displayState().aircraft[i].emergencyActive ? emergencyText : (displayState().aircraft[i].selected ? amber : altitudeText),
+                                                          textScale);
+            if (speed[0] != '\0') drawTextSoftPercent(lx, ly + lineStep * 2, speed,
+                                                       displayState().aircraft[i].emergencyActive ? emergencyText : (displayState().aircraft[i].selected ? amber : speedText),
+                                                       textScale);
+          }
+        }
+      }
     }
+
+}
+
+DirtyRect logicalBand(uint16_t y0, uint16_t y1) {
+  DirtyRect r;
+  switch (displayState().displayRotation & 3) {
+    case 1: includeRect(&r, y0, 0, y1, kHeight); break;
+    case 2: includeRect(&r, 0, kHeight - y1, kWidth, kHeight - y0); break;
+    case 3: includeRect(&r, kWidth - y1, 0, kWidth - y0, kHeight); break;
+    default: includeRect(&r, 0, y0, kWidth, y1); break;
+  }
+  return r;
+}
+
+bool stepAircraftScene(uint32_t backgroundHash, uint32_t aircraftHash, uint32_t now) {
+  const uint32_t start = micros();
+  publication_rect = DirtyRect{};
+  if (scene_build_active && (scene_build_style_hash != backgroundHash ||
+      scene_build_state->highlightColor != displayState().highlightColor ||
+      strcmp(scene_build_state->highlightCallsign, displayState().highlightCallsign) != 0)) {
+    // A partly published scene no longer corresponds to its last completed hash.
+    // Reverting to that old setting must still repair the published bands.
+    if (scene_build_publishing && scene_publish_row > 0) scene_refresh_required = true;
+    scene_build_active = false;
+  }
+  if (!scene_build_active && (!scene_cache_valid || scene_refresh_required ||
+      (scene_cache_hash != aircraftHash && now - last_scene_ms >= 100))) {
+    *scene_build_state = display_state;
+    scene_build_copy_row = 0;
+    scene_build_index = 0;
+    scene_build_hash = aircraftHash;
+    scene_build_style_hash = backgroundHash;
+    scene_build_publishing = false;
+    scene_build_active = true;
+  }
+  if (!scene_build_active) return false;
+  if (scene_build_copy_row < kHeight) {
+    const uint16_t rows = min<uint16_t>(64, kHeight - scene_build_copy_row);
+    const size_t offset = scene_build_copy_row * kWidth;
+    memcpy(scene_build_framebuffer + offset, static_framebuffer + offset, rows * kWidth * sizeof(uint16_t));
+    if (!scene_cache_valid) {
+      memcpy(scene_framebuffer + offset, static_framebuffer + offset, rows * kWidth * sizeof(uint16_t));
+    }
+    scene_build_copy_row += rows;
+    if (scene_build_copy_row == kHeight) scene_cache_valid = true;
+    last_scene_render_us = micros() - start;
+    return false;
+  }
+  if (scene_build_publishing) {
+    // Publish only one short band per frame. A complete sky update must never
+    // force a full-screen copy/transfer in the same frame as the radar sweep.
+    const uint16_t rows = min<uint16_t>(32, kHeight - scene_publish_row);
+    const size_t offset = scene_publish_row * kWidth;
+    const size_t bytes = rows * kWidth * sizeof(uint16_t);
+    const bool changed = memcmp(scene_framebuffer + offset, scene_build_framebuffer + offset, bytes) != 0;
+    if (changed) {
+      memcpy(scene_framebuffer + offset, scene_build_framebuffer + offset, bytes);
+      publication_rect = logicalBand(scene_publish_row, scene_publish_row + rows);
+    }
+    scene_publish_row += rows;
+    if (scene_publish_row == kHeight) {
+      scene_cache_hash = scene_build_hash;
+      scene_style_hash = scene_build_style_hash;
+      scene_build_active = scene_build_publishing = false;
+      scene_refresh_required = false;
+      last_scene_ms = millis();
+      ++scene_redraws;
+    }
+    last_scene_render_us = micros() - start;
+    return changed;
+  }
+  uint16_t* liveBuffer = framebuffer;
+  framebuffer = scene_build_framebuffer;
+  active_display_state = scene_build_state;
+  const uint16_t count = min<uint16_t>(displayState().aircraftRendered, MICRO_RADAR_MAX_DISPLAY_AIRCRAFT);
+  if (scene_build_index < count) {
+    drawAircraftLayer(scene_build_index, scene_build_index + 1);
+    ++scene_build_index;
+    ++aircraft_steps;
+  }
+  framebuffer = liveBuffer;
+  active_display_state = &display_state;
+  last_scene_render_us = micros() - start;
+  if (scene_build_index == count) {
+    scene_build_publishing = true;
+    scene_publish_row = 0;
+  }
+  return false;
+}
+
+void drawFrame() {
+  if (displayState().setupOpen) {
+    uint32_t h = 2166136261UL;
+    h = hashBytes(h, &displayState().setupActive, sizeof(displayState().setupActive));
+    h = hashBytes(h, &displayState().setupApReady, sizeof(displayState().setupApReady));
+    h = hashBytes(h, &displayState().savedWifiAvailable, sizeof(displayState().savedWifiAvailable));
+    h = hashBytes(h, &displayState().wifiConnected, sizeof(displayState().wifiConnected));
+    h = hashBytes(h, &displayState().wifiConnecting, sizeof(displayState().wifiConnecting));
+    h = hashBytes(h, displayState().wifiSsid, sizeof(displayState().wifiSsid));
+    h = hashBytes(h, &displayState().displayRotation, sizeof(displayState().displayRotation));
+    h = hashBytes(h, displayState().stationIp, sizeof(displayState().stationIp));
+    h = hashBytes(h, displayState().setupIp, sizeof(displayState().setupIp));
+    h = hashBytes(h, &displayState().brightness, sizeof(displayState().brightness));
+    const uint8_t brightness = max<uint8_t>(80, displayState().brightness);
+    applyBacklightBrightness(brightness);
+    if (!setup_cache_valid || setup_cache_hash != h) {
+      drawSetupPage();
+      setOutputBrightness(brightness);
+      flushFullFrame();
+      setup_cache_hash = h;
+      setup_cache_valid = true;
+    }
+    detail_cache_valid = false;
+    scene_cache_valid = false;
+    scene_build_active = false;
     previous_dynamic_rect_valid = false;
     return;
   }
+  if (setup_cache_valid) {
+    setup_cache_valid = false;
+    static_cache_valid = false;
+  }
+  if (displayState().detailOpen) {
+    const uint32_t currentDetailHash = detailLayerHash();
+    applyBacklightBrightness(displayState().brightness ? displayState().brightness : 255);
+    if (!detail_cache_valid || detail_cache_hash != currentDetailHash) {
+      drawAircraftDetailPage();
+      setOutputBrightness(displayState().brightness ? displayState().brightness : 255);
+      flushFullFrame();
+      detail_cache_hash = currentDetailHash;
+      detail_cache_valid = true;
+    }
+    previous_dynamic_rect_valid = false;
+    scene_cache_valid = false;
+    scene_build_active = false;
+    return;
+  }
+  if (detail_cache_valid) static_cache_valid = false;
   detail_cache_valid = false;
-  const bool light = display_state.lightTheme;
-  const uint32_t sweepRgb = display_state.sweepColor;
-  const uint32_t aircraftRgb = display_state.aircraftColor;
-  const uint32_t labelRgb = display_state.labelColor;
-  const uint32_t detailLabelRgb = display_state.detailLabelColor;
-  const uint32_t altitudeLabelRgb = display_state.altitudeLabelColor;
-  const uint32_t speedLabelRgb = display_state.speedLabelColor;
-  const uint32_t airportRgb = display_state.airportColor;
-  const uint32_t airportLabelRgb = display_state.airportLabelColor;
-  const uint16_t water = rgb888To565(display_state.waterColor);
-  const uint16_t land = rgb888To565(display_state.landColor);
+  const bool light = displayState().lightTheme;
+  const uint32_t sweepRgb = displayState().sweepColor;
+  const uint32_t aircraftRgb = displayState().aircraftColor;
+  const uint32_t labelRgb = displayState().labelColor;
+  const uint32_t detailLabelRgb = displayState().detailLabelColor;
+  const uint32_t altitudeLabelRgb = displayState().altitudeLabelColor;
+  const uint32_t speedLabelRgb = displayState().speedLabelColor;
+  const uint32_t airportRgb = displayState().airportColor;
+  const uint32_t airportLabelRgb = displayState().airportLabelColor;
+  const uint16_t water = rgb888To565(displayState().waterColor);
+  const uint16_t land = rgb888To565(displayState().landColor);
   const uint16_t scopeBg = water;
-  const uint16_t outerBg = rgb888To565(display_state.scopeOutsideColor);
-  const uint16_t bg = display_state.mapEnabled ? scopeBg : scopeBg;
-  const uint16_t scopeColor = rgb888To565(display_state.scopeBackgroundColor);
+  const uint16_t outerBg = rgb888To565(displayState().scopeOutsideColor);
+  const uint16_t bg = displayState().mapEnabled ? scopeBg : scopeBg;
+  const uint16_t scopeColor = rgb888To565(displayState().scopeBackgroundColor);
   const uint16_t grid = scopeColor;
   const uint16_t sweep = rgb888To565(sweepRgb);
   const uint16_t aircraftYellow = rgb888To565(aircraftRgb);
@@ -1476,26 +1857,29 @@ void drawFrame() {
   const uint16_t airportLabel = rgb888To565(airportLabelRgb);
   const uint16_t amber = text;
   const uint16_t dim = scopeColor;
-  const uint16_t trail = rgb888To565(display_state.trailColor);
+  const uint16_t trail = rgb888To565(displayState().trailColor);
   const uint16_t stale = rgb565(120, 125, 120);
-  const uint16_t mapCoast = rgb888To565(display_state.mapCoastColor);
-  const uint16_t mapBorder = rgb888To565(display_state.mapBorderColor);
-  const uint16_t mapWaterLine = rgb888To565(display_state.mapWaterLineColor);
+  const uint16_t mapCoast = rgb888To565(displayState().mapCoastColor);
+  const uint16_t mapBorder = rgb888To565(displayState().mapBorderColor);
+  const uint16_t mapWaterLine = rgb888To565(displayState().mapWaterLineColor);
   const uint16_t crosshair = scopeColor;
 
   const uint32_t currentStaticHash = staticLayerHash();
+  const uint32_t currentAircraftHash = aircraftLayerHash();
+  const uint32_t now = millis();
   const bool cacheHit = static_cache_available && static_cache_valid && static_cache_hash == currentStaticHash;
   DirtyRect dirty;
   DirtyRect currentDynamic;
-  includeDynamicRect(&currentDynamic, true);
+  includeDynamicRect(&currentDynamic, false);
+  dirty = currentDynamic;
+  if (previous_dynamic_rect_valid) {
+    includeRect(&dirty, previous_dynamic_rect.x0, previous_dynamic_rect.y0, previous_dynamic_rect.x1, previous_dynamic_rect.y1);
+  }
   if (cacheHit) {
     ++static_cache_hits;
-    dirty = currentDynamic;
-    if (previous_dynamic_rect_valid && previous_dynamic_rect.valid) {
-      includeRect(&dirty, previous_dynamic_rect.x0, previous_dynamic_rect.y0, previous_dynamic_rect.x1, previous_dynamic_rect.y1);
-    }
-    restoreRectFromStatic(dirty);
   } else {
+    scene_cache_valid = false;
+    scene_build_active = false;
     ++static_cache_misses;
     for (int y = 0; y < kHeight; ++y) {
       for (int x = 0; x < kWidth; ++x) {
@@ -1504,13 +1888,13 @@ void drawFrame() {
         int d2 = dx * dx + dy * dy;
         if (d2 <= kScopeRadius * kScopeRadius) {
           uint16_t base = bg;
-          if (display_state.mapEnabled && display_state.rasterBackgroundReady && display_state.rasterBackground) {
-            base = display_state.rasterBackground[y * kWidth + x];
-            const uint8_t mapBrightness = display_state.mapBrightness > 100 ? 100 : display_state.mapBrightness;
+          if (displayState().mapEnabled && displayState().rasterBackgroundReady && displayState().rasterBackground) {
+            base = displayState().rasterBackground[y * kWidth + x];
+            const uint8_t mapBrightness = displayState().mapBrightness > 100 ? 100 : displayState().mapBrightness;
             if (mapBrightness < 100) base = blend565(base, rgb565(0, 0, 0), 255 - static_cast<uint8_t>((mapBrightness * 255) / 100));
           }
-          if (display_state.scopeEdgeEnabled && d2 > kProjectionRadius * kProjectionRadius) base = blend565(base, scopeColor, 48);
-          else if (display_state.scopeEdgeEnabled && d2 > 206 * 206) base = blend565(base, rgb565(0, 0, 0), 26);
+          if (displayState().scopeEdgeEnabled && d2 > kProjectionRadius * kProjectionRadius) base = blend565(base, scopeColor, 48);
+          else if (displayState().scopeEdgeEnabled && d2 > 206 * 206) base = blend565(base, rgb565(0, 0, 0), 26);
           putPixel(x, y, base);
         } else {
           putPixel(x, y, outerBg);
@@ -1518,17 +1902,17 @@ void drawFrame() {
       }
     }
 
-    if (display_state.mapEnabled && display_state.mapSegmentCount > 0) {
-      const uint16_t count = display_state.mapSegmentCount > MICRO_RADAR_MAX_DISPLAY_MAP_SEGMENTS ? MICRO_RADAR_MAX_DISPLAY_MAP_SEGMENTS : display_state.mapSegmentCount;
+    if (displayState().mapEnabled && displayState().mapSegmentCount > 0) {
+      const uint16_t count = displayState().mapSegmentCount > MICRO_RADAR_MAX_DISPLAY_MAP_SEGMENTS ? MICRO_RADAR_MAX_DISPLAY_MAP_SEGMENTS : displayState().mapSegmentCount;
       int coastXByRow[kHeight];
       for (int i = 0; i < kHeight; ++i) coastXByRow[i] = -1;
       for (uint16_t i = 0; i < count; ++i) {
-        const auto& s = display_state.mapSegments[i];
+        const auto& s = displayState().mapSegments[i];
         if (s.kind == 1) markCoastRows(240 + s.x0, 240 + s.y0, 240 + s.x1, 240 + s.y1, coastXByRow);
       }
       fillLandFromCoastRows(coastXByRow, blend565(land, bg, 28));
       for (uint16_t i = 0; i < count; ++i) {
-        const auto& s = display_state.mapSegments[i];
+        const auto& s = displayState().mapSegments[i];
         if (s.kind != 1 && s.kind != 2) continue;
         const int x0 = 240 + s.x0;
         const int y0 = 240 + s.y0;
@@ -1542,18 +1926,18 @@ void drawFrame() {
         }
       }
     }
-    if (display_state.mapEnabled && display_state.airportsEnabled && display_state.mapPointCount > 0) {
+    if (displayState().mapEnabled && displayState().airportsEnabled && displayState().mapPointCount > 0) {
       const uint16_t airport = rgb888To565(airportRgb);
-      const uint8_t count = display_state.mapPointCount > MICRO_RADAR_MAX_DISPLAY_MAP_POINTS ? MICRO_RADAR_MAX_DISPLAY_MAP_POINTS : display_state.mapPointCount;
+      const uint8_t count = displayState().mapPointCount > MICRO_RADAR_MAX_DISPLAY_MAP_POINTS ? MICRO_RADAR_MAX_DISPLAY_MAP_POINTS : displayState().mapPointCount;
       for (uint8_t i = 0; i < count; ++i) {
-        const int px = 240 + display_state.mapPoints[i].x;
-        const int py = 240 + display_state.mapPoints[i].y;
+        const int px = 240 + displayState().mapPoints[i].x;
+        const int py = 240 + displayState().mapPoints[i].y;
         if (px < 24 || px > 456 || py < 24 || py > 456) continue;
-        if (display_state.airportIconType == 1) {
+        if (displayState().airportIconType == 1) {
           drawFilledCircleAlpha(px, py, 4, airport, 210);
           drawCircleAlpha(px, py, 7, airport, 80);
         } else {
-          if (display_state.airportIconType == 0) {
+          if (displayState().airportIconType == 0) {
             drawFilledCircleAlpha(px, py, 11, bg, 205);
             drawCircleAlpha(px, py, 11, airport, 180);
           }
@@ -1562,56 +1946,56 @@ void drawFrame() {
           drawLineAlpha(px - 7, py - 3, px + 7, py + 3, airport, 150);
           drawFilledCircle(px, py, 2, airport);
         }
-        if (display_state.airportLabelsEnabled && display_state.mapPoints[i].label[0] != '\0') {
-          const uint8_t airportTextScale = max(70, min(160, display_state.airportLabelScale ? static_cast<int>(display_state.airportLabelScale) : 100));
+        if (displayState().airportLabelsEnabled && displayState().mapPoints[i].label[0] != '\0') {
+          const uint8_t airportTextScale = max(70, min(160, displayState().airportLabelScale ? static_cast<int>(displayState().airportLabelScale) : 100));
           const int airportGlyphHeight = max(7, (7 * static_cast<int>(airportTextScale) + 50) / 100);
           const int tx = min(414, px + 14);
           const int ty = max(24, min(448, py - airportGlyphHeight / 2));
-          drawTextSoftPercent(tx, ty, display_state.mapPoints[i].label, airportLabel, airportTextScale);
+          drawTextSoftPercent(tx, ty, displayState().mapPoints[i].label, airportLabel, airportTextScale);
         }
       }
     }
 
-    drawScopeBezel(grid, dim, text, display_state.rangeRingsEnabled && display_state.outerRangeRingEnabled, display_state.scopeEdgeEnabled);
-    if (display_state.rangeRingsEnabled) {
+    drawScopeBezel(grid, dim, text, displayState().rangeRingsEnabled && displayState().outerRangeRingEnabled, displayState().scopeEdgeEnabled);
+    if (displayState().rangeRingsEnabled) {
       const int rings[] = {58, 116, 174, kProjectionRadius};
-      const uint8_t thickness = max(1, min(5, static_cast<int>(display_state.rangeRingThickness)));
+      const uint8_t thickness = max(1, min(5, static_cast<int>(displayState().rangeRingThickness)));
       for (uint8_t i = 0; i < 4; ++i) {
-        if (i == 3 && (!display_state.outerRangeRingEnabled || !display_state.scopeEdgeEnabled)) continue;
+        if (i == 3 && (!displayState().outerRangeRingEnabled || !displayState().scopeEdgeEnabled)) continue;
         const int r = rings[i];
-        if (display_state.rangeRingStyle == 1) {
+        if (displayState().rangeRingStyle == 1) {
         drawDashedCircleAlpha(240, 240, r, rgb565(0, 0, 0), 58, thickness + 1);
         drawDashedCircleAlpha(240, 240, r, grid, 112, thickness);
       } else {
         drawThickCircleAlpha(240, 240, r, rgb565(0, 0, 0), 58, thickness + 1);
         drawThickCircleAlpha(240, 240, r, grid, 112, thickness);
       }
-        if (display_state.rangeRingLabelsEnabled) {
-          const uint16_t value = display_state.metricUnits
-                                     ? static_cast<uint16_t>((display_state.rangeNm * (i + 1) * 1852UL / 4UL + 500) / 1000)
-                                     : static_cast<uint16_t>(display_state.rangeNm * (i + 1) / 4);
+        if (displayState().rangeRingLabelsEnabled) {
+          const uint16_t value = displayState().metricUnits
+                                     ? static_cast<uint16_t>((displayState().rangeNm * (i + 1) * 1852UL / 4UL + 500) / 1000)
+                                     : static_cast<uint16_t>(displayState().rangeNm * (i + 1) / 4);
           char ringLabel[12] = {};
-          snprintf(ringLabel, sizeof(ringLabel), "%u%s", value, display_state.metricUnits ? "km" : "nm");
+          snprintf(ringLabel, sizeof(ringLabel), "%u%s", value, displayState().metricUnits ? "km" : "nm");
           drawTextSoft(min(417, 247 + r), 228, ringLabel, grid, 1);
         }
       }
     }
-    if (display_state.crosshairEnabled) {
+    if (displayState().crosshairEnabled) {
       drawCrosshair(crosshair);
     }
-    const uint16_t rangeValue = display_state.metricUnits ? static_cast<uint16_t>(display_state.rangeNm * 1852 / 1000) : display_state.rangeNm;
+    const uint16_t rangeValue = displayState().metricUnits ? static_cast<uint16_t>(displayState().rangeNm * 1852 / 1000) : displayState().rangeNm;
     char bottomRange[18] = {};
-    snprintf(bottomRange, sizeof(bottomRange), "%u%s", rangeValue, display_state.metricUnits ? "km" : "nm");
+    snprintf(bottomRange, sizeof(bottomRange), "%u%s", rangeValue, displayState().metricUnits ? "km" : "nm");
     drawCenteredScopeText(424, bottomRange, text, 2);
-    const uint16_t cardinalText = rgb888To565(display_state.cardinalLabelColor ? display_state.cardinalLabelColor : display_state.labelColor);
-    const uint16_t ordinalText = rgb888To565(display_state.ordinalLabelColor ? display_state.ordinalLabelColor : display_state.labelColor);
-    if (display_state.cardinalLabelsEnabled) {
+    const uint16_t cardinalText = rgb888To565(displayState().cardinalLabelColor ? displayState().cardinalLabelColor : displayState().labelColor);
+    const uint16_t ordinalText = rgb888To565(displayState().ordinalLabelColor ? displayState().ordinalLabelColor : displayState().labelColor);
+    if (displayState().cardinalLabelsEnabled) {
       drawScopeText(235, 16, "N", cardinalText, 2);
       drawScopeText(235, 450, "S", cardinalText, 2);
       drawScopeText(18, 238, "W", cardinalText, 2);
       drawScopeText(438, 238, "E", cardinalText, 2);
     }
-    if (display_state.ordinalLabelsEnabled) {
+    if (displayState().ordinalLabelsEnabled) {
       drawScopeText(83, 78, "NW", ordinalText, 1);
       drawScopeText(382, 78, "NE", ordinalText, 1);
       drawScopeText(83, 393, "SW", ordinalText, 1);
@@ -1625,84 +2009,43 @@ void drawFrame() {
     includeRect(&dirty, 0, 0, kWidth, kHeight);
   }
 
-  {
-    const uint16_t rendered = display_state.aircraftRendered > MICRO_RADAR_MAX_DISPLAY_AIRCRAFT ? MICRO_RADAR_MAX_DISPLAY_AIRCRAFT : display_state.aircraftRendered;
-    for (uint16_t i = 0; i < rendered; ++i) {
-      if (display_state.trailsEnabled) {
-        const uint8_t trailCount = display_state.aircraft[i].trailCount > 8 ? 8 : display_state.aircraft[i].trailCount;
-        for (uint8_t j = 0; j < trailCount; ++j) {
-          const int tx = 240 + display_state.aircraft[i].trailX[j];
-          const int ty = 240 + display_state.aircraft[i].trailY[j];
-          if (tx > 20 && tx < 460 && ty > 20 && ty < 460) {
-            drawFilledCircleAlpha(tx, ty, j < 3 ? 3 : 2, trail, j < 3 ? 130 : 80);
-            if (j < 2) drawCircleAlpha(tx, ty, 4 - j, trail, 80);
-          }
-        }
-      }
-      const uint16_t aircraftColor = display_state.aircraft[i].emergencyActive ? rgb565(255, 32, 32) : (display_state.aircraft[i].stale ? stale : aircraftYellow);
-      drawAircraftMarker(display_state.aircraft[i], aircraftColor);
-      const bool labelsOff = display_state.aircraftLabelMode == 3;
-      const bool showLabel = !labelsOff && (display_state.aircraft[i].selected || (display_state.labelDensity > 0 && i < display_state.labelDensity * 4));
-      if (showLabel && display_state.aircraft[i].label[0] != '\0') {
-        const float iconScale = max(0.70f, min(1.60f, display_state.aircraftIconScale ? display_state.aircraftIconScale / 100.0f : display_state.uiScale / 100.0f));
-        const uint8_t textScale = max(70, min(220, display_state.aircraftTextScale ? static_cast<int>(display_state.aircraftTextScale) : 100));
-        const int lineStep = max(8, (10 * static_cast<int>(textScale) + 50) / 100);
-        const int iconX = 240 + display_state.aircraft[i].x;
-        const int iconY = 240 + display_state.aircraft[i].y;
-        const int labelAnchorOffsetPx = max(12, min(60, static_cast<int>(display_state.aircraftLabelSpacing ? display_state.aircraftLabelSpacing : 28)));
-        int lx = iconX + static_cast<int>(labelAnchorOffsetPx * iconScale);
-        int ly = iconY - 16;
-        ly = max(34, min(418, ly));
-        if (lx > 36 && lx < 468 && ly > 36 && ly < 420) {
-          const bool fullLabels = display_state.aircraftLabelMode == 2;
-          const bool basicLabels = display_state.aircraftLabelMode == 1 || display_state.aircraft[i].selected;
-          const int detailLines = (basicLabels || fullLabels)
-                                      ? (display_state.aircraft[i].altitudeFt > 0 && display_state.aircraft[i].speedKt > 0 ? 2 : 1)
-                                      : 0;
-          drawLabelBackplate(lx, ly, display_state.aircraft[i].label, textScale, detailLines, display_state.aircraft[i].selected, light,
-                             display_state.labelBackplateOpacity);
-          drawLineAlpha(iconX + static_cast<int>(24 * iconScale), iconY, lx - 7, ly + 6,
-                        display_state.aircraft[i].emergencyActive ? rgb565(255, 32, 32) : (display_state.aircraft[i].selected ? amber : text), display_state.aircraft[i].selected ? 135 : 70);
-          const uint16_t primaryLabelColor = display_state.aircraft[i].emergencyActive ? rgb565(255, 32, 32) : (display_state.aircraft[i].selected ? amber : text);
-          drawTextSoftPercent(lx, ly, display_state.aircraft[i].label, primaryLabelColor, textScale);
-          if (basicLabels || fullLabels) {
-            char altitude[10] = {};
-            char speed[10] = {};
-            if (display_state.aircraft[i].altitudeFt > 0) snprintf(altitude, sizeof(altitude), "FL%u", static_cast<unsigned>(display_state.aircraft[i].altitudeFt / 100));
-            if (display_state.aircraft[i].speedKt > 0) snprintf(speed, sizeof(speed), "%uKT", static_cast<unsigned>(display_state.aircraft[i].speedKt));
-            const uint16_t emergencyText = rgb565(255, 32, 32);
-            if (altitude[0] != '\0') drawTextSoftPercent(lx, ly + lineStep, altitude,
-                                                          display_state.aircraft[i].emergencyActive ? emergencyText : (display_state.aircraft[i].selected ? amber : altitudeText),
-                                                          textScale);
-            if (speed[0] != '\0') drawTextSoftPercent(lx, ly + lineStep * 2, speed,
-                                                       display_state.aircraft[i].emergencyActive ? emergencyText : (display_state.aircraft[i].selected ? amber : speedText),
-                                                       textScale);
-          }
-        }
-      }
-    }
+
+  const bool slicedScene = static_framebuffer && scene_framebuffer && scene_build_framebuffer && scene_build_state;
+  if (slicedScene) {
+    const bool changedBand = stepAircraftScene(currentStaticHash, currentAircraftHash, now);
+    if (changedBand) restoreRectFromCache(publication_rect, scene_framebuffer);
+    restoreRectFromCache(dirty, scene_cache_valid ? scene_framebuffer : static_framebuffer);
+  } else {
+    // Low-memory fallback remains correct, even if its refresh rate is lower.
+    if (cacheHit) memcpy(framebuffer, static_framebuffer, kWidth * kHeight * sizeof(uint16_t));
+    includeRect(&dirty, 0, 0, kWidth, kHeight);
+    drawAircraftLayer(0, min<uint16_t>(displayState().aircraftRendered, MICRO_RADAR_MAX_DISPLAY_AIRCRAFT));
   }
 
-  if (display_state.sweepLineEnabled) {
-    drawSweepTrail(sweep_angle, sweep, display_state.sweepFadeWidthDeg ? display_state.sweepFadeWidthDeg : 24);
+  const uint32_t sweepStartUs = micros();
+  if (displayState().sweepLineEnabled) {
+    drawSweepTrail(sweep_angle, sweep, displayState().sweepFadeWidthDeg ? displayState().sweepFadeWidthDeg : 24);
   }
   drawStatusOverlay();
+  last_sweep_render_us = micros() - sweepStartUs;
 
-  applyBacklightBrightness(display_state.brightness ? display_state.brightness : 255);
-  applySoftwareBrightnessFallback(display_state.brightness ? display_state.brightness : 255);
-  if (display_state.brightness && display_state.brightness < 245) {
-    esp_lcd_panel_draw_bitmap(panel, 0, 0, kWidth, kHeight, framebuffer);
-    ++full_flushes;
-  } else {
-    flushRect(dirty);
-  }
+  applyBacklightBrightness(displayState().brightness ? displayState().brightness : 255);
+  const uint8_t previousOutputBrightness = output_brightness;
+  setOutputBrightness(displayState().brightness ? displayState().brightness : 255);
+  if (previousOutputBrightness != output_brightness) includeRect(&dirty, 0, 0, kWidth, kHeight);
+  const uint32_t flushStartUs = micros();
+  flushRect(dirty);
+  if (slicedScene && publication_rect.valid) flushRect(publication_rect);
+  last_flush_us = micros() - flushStartUs;
   previous_sweep_angle = sweep_angle;
   previous_sweep_valid = true;
-  previous_dynamic_rect = currentDynamic;
-  previous_dynamic_rect_valid = currentDynamic.valid;
+  previous_dynamic_rect = DirtyRect{};
+  includeDynamicRect(&previous_dynamic_rect, false);
+  previous_dynamic_rect_valid = previous_dynamic_rect.valid;
 }
 }  // namespace
 
+#ifndef MICRO_RADAR_NATIVE_RENDER
 bool microRadarSmokeBegin() {
   if (panel && framebuffer) {
     Serial.println("Desktop Airspace display already initialized");
@@ -1725,6 +2068,10 @@ bool microRadarSmokeBegin() {
   }
   static_framebuffer = static_cast<uint16_t*>(heap_caps_malloc(kWidth * kHeight * sizeof(uint16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
   static_cache_available = static_framebuffer != nullptr;
+  scene_framebuffer = static_cast<uint16_t*>(heap_caps_malloc(kWidth * kHeight * sizeof(uint16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+  scene_build_framebuffer = static_cast<uint16_t*>(heap_caps_malloc(kWidth * kHeight * sizeof(uint16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+  scene_build_state = static_cast<MicroRadarDisplayState*>(heap_caps_malloc(sizeof(MicroRadarDisplayState), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+  Serial.printf("Aircraft scene cache: %s\n", scene_framebuffer && scene_build_framebuffer && scene_build_state ? "enabled" : "unavailable");
   static_cache_valid = false;
   Serial.printf("Static layer cache: %s\n", static_cache_available ? "enabled" : "unavailable");
   flush_stripe = static_cast<uint16_t*>(heap_caps_malloc(kWidth * 12 * sizeof(uint16_t), MALLOC_CAP_DMA | MALLOC_CAP_8BIT));
@@ -1749,6 +2096,14 @@ bool microRadarSmokeBegin() {
   return true;
 }
 
+bool microRadarSmokeFrameReady() {
+  const uint32_t sequence = lcd_frame_sequence;
+  if (sequence == 0) return true;
+  if (sequence == consumed_lcd_frame) return false;
+  consumed_lcd_frame = sequence;
+  return true;
+}
+
 void microRadarSmokeTick() {
   if (panel && framebuffer) {
     const uint32_t now = millis();
@@ -1756,21 +2111,27 @@ void microRadarSmokeTick() {
     if (last_sweep_ms == 0) last_sweep_ms = now;
     const uint32_t elapsed = now - last_sweep_ms;
     last_sweep_ms = now;
-    const uint8_t seconds = display_state.sweepSecondsPerRotation < 1 ? 1 : display_state.sweepSecondsPerRotation > 10 ? 10 : display_state.sweepSecondsPerRotation;
+    const uint8_t seconds = displayState().sweepSecondsPerRotation < 1 ? 1 : displayState().sweepSecondsPerRotation > 10 ? 10 : displayState().sweepSecondsPerRotation;
     sweep_angle += 360.0f * static_cast<float>(elapsed) / (static_cast<float>(seconds) * 1000.0f);
     while (sweep_angle >= 360.0f) sweep_angle -= 360.0f;
     const uint32_t frameStartUs = micros();
+    if (last_frame_start_us != 0) {
+      const uint32_t gap = frameStartUs - last_frame_start_us;
+      max_frame_gap_us = max(max_frame_gap_us, gap);
+      if (gap > 35000) ++late_frames;
+    }
+    last_frame_start_us = frameStartUs;
     drawFrame();
     ++frame_counter;
     if (now - fps_window_ms >= 5000) {
       const uint32_t fpsWindow = now - fps_window_ms;
       measured_fps = static_cast<uint16_t>((frame_counter * 1000UL) / (fpsWindow == 0 ? 1UL : fpsWindow));
-      Serial.printf("Render diag: fps=%u frame_us=%lu brightness=%u map_segments=%u map_points=%u aircraft=%u sweep_s=%u static_cache=%u hits=%lu misses=%lu partial=%lu full=%lu packed=%lu stripe=%lu\n",
+      Serial.printf("Render diag: fps=%u frame_us=%lu brightness=%u map_segments=%u map_points=%u aircraft=%u sweep_s=%u static_cache=%u hits=%lu misses=%lu partial=%lu full=%lu packed=%lu stripe=%lu scenes=%lu scene_us=%lu sweep_us=%lu flush_us=%lu max_gap_us=%lu late=%lu ui_us=%lu\n",
                     measured_fps, static_cast<unsigned long>(micros() - frameStartUs),
-                    display_state.brightness ? display_state.brightness : 255,
-                    static_cast<unsigned>(display_state.mapSegmentCount),
-                    static_cast<unsigned>(display_state.mapPointCount),
-                    static_cast<unsigned>(display_state.aircraftRendered),
+                    displayState().brightness ? displayState().brightness : 255,
+                    static_cast<unsigned>(displayState().mapSegmentCount),
+                    static_cast<unsigned>(displayState().mapPointCount),
+                    static_cast<unsigned>(displayState().aircraftRendered),
                     static_cast<unsigned>(seconds),
                     static_cache_available ? 1U : 0U,
                     static_cast<unsigned long>(static_cache_hits),
@@ -1778,8 +2139,17 @@ void microRadarSmokeTick() {
                     static_cast<unsigned long>(partial_flushes),
                     static_cast<unsigned long>(full_flushes),
                     static_cast<unsigned long>(packed_flushes),
-                    static_cast<unsigned long>(stripe_flushes));
+                    static_cast<unsigned long>(stripe_flushes),
+                    static_cast<unsigned long>(scene_redraws),
+                    static_cast<unsigned long>(last_scene_render_us),
+                    static_cast<unsigned long>(last_sweep_render_us),
+                    static_cast<unsigned long>(last_flush_us),
+                    static_cast<unsigned long>(max_frame_gap_us),
+                    static_cast<unsigned long>(late_frames),
+                    static_cast<unsigned long>(displayState().preparationUs));
       frame_counter = 0;
+      max_frame_gap_us = 0;
+      late_frames = 0;
       fps_window_ms = now;
     }
   }
@@ -1801,3 +2171,5 @@ void loop() {
   delay(120);
 }
 #endif
+
+#endif  // MICRO_RADAR_NATIVE_RENDER

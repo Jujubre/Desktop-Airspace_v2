@@ -1,0 +1,366 @@
+#define MICRO_RADAR_NATIVE_RENDER
+#include "../../../firmware_smoke/main.cpp"
+#include "map/MapRaster.h"
+#include <assert.h>
+#include <chrono>
+#include <string>
+#include <vector>
+
+uint32_t fakeNow = 0;
+FakeSerial Serial;
+std::vector<uint16_t> hostScreen(480 * 480);
+
+void esp_lcd_panel_draw_bitmap(esp_lcd_panel_handle_t, int x0, int y0, int x1, int y1, const void* pixels) {
+  assert(x0 >= 0 && y0 >= 0 && x1 <= 480 && y1 <= 480 && x1 > x0 && y1 > y0);
+  const uint16_t* source = static_cast<const uint16_t*>(pixels);
+  for (int y = y0; y < y1; ++y) {
+    memcpy(hostScreen.data() + y * 480 + x0, source + (y - y0) * (x1 - x0), (x1 - x0) * sizeof(uint16_t));
+  }
+}
+
+void initialize() {
+  framebuffer = new uint16_t[480 * 480]{};
+  static_framebuffer = new uint16_t[480 * 480]{};
+  scene_framebuffer = new uint16_t[480 * 480]{};
+  scene_build_framebuffer = new uint16_t[480 * 480]{};
+  scene_build_state = new MicroRadarDisplayState{};
+  dirty_framebuffer = new uint16_t[kDirtyBufferMaxPixels]{};
+  flush_stripe = new uint16_t[480 * 12]{};
+  static_cache_available = true;
+  backlight_pwm_ready = true;
+  display_state.rangeNm = 40;
+  display_state.uiScale = display_state.aircraftIconScale = display_state.aircraftTextScale = 100;
+  display_state.aircraftLabelSpacing = 28;
+  display_state.labelBackplateOpacity = 50;
+  display_state.aircraftLabelMode = 1;
+  display_state.labelDensity = 10;
+  display_state.wifiConnected = true;
+  display_state.brightness = 240;
+  display_state.waterColor = 0x345678;
+  display_state.scopeOutsideColor = 0x081828;
+  display_state.scopeBackgroundColor = 0x226644;
+  display_state.labelColor = display_state.detailLabelColor = 0xFFFFFF;
+  display_state.altitudeLabelColor = display_state.speedLabelColor = 0xFFFF00;
+  display_state.aircraftColor = 0xF5EC00;
+  display_state.sweepColor = 0x00CC88;
+  display_state.sweepFadeWidthDeg = 24;
+  display_state.sweepLineEnabled = true;
+  display_state.rangeRingsEnabled = true;
+  display_state.rangeRingThickness = 1;
+}
+
+void aircraft(unsigned count) {
+  display_state.aircraftRendered = count;
+  for (unsigned i = 0; i < count; ++i) {
+    auto& ac = display_state.aircraft[i];
+    ac.x = static_cast<int>(i % 8) * 50 - 175;
+    ac.y = static_cast<int>(i / 8) * 50 - 125;
+    ac.headingDeg = i * 25;
+    ac.altitudeFt = 10000 + i * 100;
+    ac.speedKt = 250;
+    ac.iconType = 3;
+    snprintf(ac.label, sizeof(ac.label), "TEST%02u", i);
+  }
+}
+
+void completeScene() {
+  for (unsigned i = 0; i < 110; ++i) {
+    const uint32_t before = aircraft_steps;
+    drawFrame();
+    assert(aircraft_steps - before <= 1);
+    if (scene_cache_valid && !scene_build_active && scene_cache_hash == aircraftLayerHash()) return;
+    fakeNow += 16;
+  }
+  assert(false && "Aircraft scene did not complete");
+}
+
+void compareFreshFrame() {
+  completeScene();
+  const auto incremental = hostScreen;
+  static_cache_valid = scene_cache_valid = previous_dynamic_rect_valid = false;
+  previous_scene_rect = DirtyRect{};
+  completeScene();
+  for (size_t i = 0; i < hostScreen.size(); ++i) {
+    if (incremental[i] != hostScreen[i]) {
+      fprintf(stderr, "Frame mismatch rotation=%u brightness=%u angle=%.1f x=%zu y=%zu cached=%04x fresh=%04x\n",
+              display_state.displayRotation, display_state.brightness, sweep_angle, i % 480, i / 480, incremental[i], hostScreen[i]);
+      abort();
+    }
+  }
+}
+
+int main(int argc, char** argv) {
+  assert(argc >= 2);
+  const std::string scenario = argv[1];
+  initialize();
+  if (scenario == "incremental") {
+    aircraft(48);
+    for (unsigned rotation = 0; rotation < 4; ++rotation) {
+      display_state.displayRotation = rotation;
+      for (bool pwm : {true, false}) {
+        backlight_pwm_ready = pwm;
+        for (unsigned brightness : {80, 240, 255}) {
+          display_state.brightness = brightness;
+          for (unsigned step = 0; step < 12; ++step) {
+            fakeNow += 120;
+            sweep_angle = step * 30.0f + 7.0f;
+            compareFreshFrame();
+          }
+        }
+      }
+    }
+  } else if (scenario == "aircraft_changes") {
+    aircraft(48);
+    compareFreshFrame();
+    for (unsigned count : {1, 0, 20, 48}) {
+      fakeNow += 120;
+      const uint32_t backgroundHash = staticLayerHash();
+      aircraft(count);
+      assert(backgroundHash == staticLayerHash());
+      compareFreshFrame();
+    }
+  } else if (scenario == "scene_cache") {
+    aircraft(48);
+    completeScene();
+    const uint32_t start = scene_redraws;
+    for (unsigned i = 0; i < 100; ++i) {
+      fakeNow += 16;
+      sweep_angle = i * 3.6f;
+      drawFrame();
+    }
+    assert(scene_redraws == start);
+    for (unsigned i = 0; i < 100; ++i) {
+      fakeNow += 16;
+      display_state.aircraft[0].x = i / 3;
+      sweep_angle += 1.0f;
+      drawFrame();
+    }
+    assert(scene_redraws - start <= 15);
+  } else if (scenario == "page_transitions") {
+    aircraft(4);
+    compareFreshFrame();
+    display_state.setupOpen = true;
+    display_state.wifiConnecting = true;
+    display_state.wifiConnected = false;
+    strcpy(display_state.wifiSsid, "Home WiFi");
+    strcpy(display_state.setupIp, "192.168.4.1");
+    drawFrame();
+    display_state.setupOpen = false;
+    compareFreshFrame();
+    display_state.detailOpen = true;
+    display_state.aircraft[0].selected = true;
+    drawFrame();
+    display_state.detailOpen = false;
+    compareFreshFrame();
+  } else if (scenario == "moving_page_return") {
+    aircraft(12);
+    display_state.sweepLineEnabled = false;
+    completeScene();
+    for (bool setup : {true, false}) {
+      // Enter with an unfinished scene, then let every aircraft move while
+      // the full-screen page is visible.
+      fakeNow += 120;
+      display_state.aircraft[0].x += 1;
+      drawFrame();
+      display_state.setupOpen = setup;
+      display_state.detailOpen = !setup;
+      for (unsigned frame = 0; frame < 50; ++frame) {
+        fakeNow += 100;
+        for (unsigned i = 0; i < 12; ++i) ++display_state.aircraft[i].x;
+        drawFrame();
+      }
+      display_state.setupOpen = display_state.detailOpen = false;
+      drawFrame();
+      assert(scene_build_active);
+      for (unsigned i = 0; i < 12; ++i)
+        assert(scene_build_state->aircraft[i].x == display_state.aircraft[i].x);
+      compareFreshFrame();
+    }
+  } else if (scenario == "map_crop") {
+    using namespace micro_radar::map_raster;
+    assert(sourceIndex(0, 0) == kMargin * kSourceSize + kMargin);
+    assert(sourceIndex(479, 479) / kSourceSize == 527);
+    for (unsigned y = 0; y < 480; ++y) {
+      for (unsigned x = 0; x < 480; ++x) {
+        const size_t source = sourceIndex(x, y);
+        assert(source / kSourceSize >= 48 && source / kSourceSize < 528);
+        assert(source % kSourceSize >= 48 && source % kSourceSize < 528);
+      }
+    }
+    for (double lat : {-70.0, 0.0, 45.0, 70.0}) {
+      for (uint16_t range : {5, 40, 320}) {
+        const double zoom = zoomForRange(lat, range);
+        const double mpp = 156543.03392 * cos(lat * M_PI / 180.0) / pow(2.0, zoom);
+        assert(fabs(mpp * 232.0 - range * 1852.0) < 0.001);
+      }
+    }
+  } else if (scenario == "blend_accuracy") {
+    uint32_t random = 0xABCDEF;
+    const auto next = [&]() { random = random * 1664525U + 1013904223U; return random; };
+    for (unsigned i = 0; i < 50000; ++i) {
+      const uint16_t bg = next(), fg = next();
+      const uint8_t alpha = next();
+      const uint16_t actual = blend565(bg, fg, alpha);
+      for (unsigned channel = 0; channel < 3; ++channel) {
+        const unsigned shift = channel == 0 ? 11 : channel == 1 ? 5 : 0;
+        const unsigned mask = channel == 1 ? 63 : 31;
+        const int expected = (((bg >> shift) & mask) * (255-alpha) + ((fg >> shift) & mask) * alpha) / 255;
+        assert(abs(static_cast<int>((actual >> shift) & mask) - expected) <= 1);
+      }
+      assert(blend565(bg, fg, 0) == bg && blend565(bg, fg, 255) == fg);
+    }
+  } else if (scenario == "triangle_spans") {
+    uint32_t random = 98765;
+    const auto coordinate = [&]() { random = random * 1664525U + 1013904223U; return static_cast<int>(random % 580) - 50; };
+    for (unsigned i = 0; i < 80; ++i) {
+      const int x0 = coordinate(), y0 = coordinate(), x1 = coordinate(), y1 = coordinate(), x2 = coordinate(), y2 = coordinate();
+      std::fill(framebuffer, framebuffer + 480*480, 0x1234);
+      drawFilledTriangleAlpha(x0, y0, x1, y1, x2, y2, 0xEEFF, 57);
+      const bool degenerate = edge(x0, y0, x1, y1, x2, y2) == 0;
+      for (int y = 0; y < 480; ++y) for (int x = 0; x < 480; ++x) {
+        const int e0 = edge(x0, y0, x1, y1, x, y), e1 = edge(x1, y1, x2, y2, x, y), e2 = edge(x2, y2, x0, y0, x, y);
+        const bool inside = !degenerate && ((e0 >= 0 && e1 >= 0 && e2 >= 0) || (e0 <= 0 && e1 <= 0 && e2 <= 0));
+        assert(framebuffer[y*480+x] == (inside ? blend565(0x1234, 0xEEFF, 57) : 0x1234));
+      }
+    }
+  } else if (scenario == "highlight_matching") {
+    using namespace micro_radar;
+    assert(aircraftMatchesHighlight(" aca123 ", "ACA123   ", "ABC123", "C-FABC"));
+    assert(aircraftMatchesHighlight("abc123", "OTHER", "ABC123", "C-FABC"));
+    assert(aircraftMatchesHighlight("c-fabc", "OTHER", "ABC123", " C-FABC "));
+    assert(aircraftMatchesHighlight("REG1234567", "OTHER", "ABC123", "REG1234567"));
+    assert(!aircraftMatchesHighlight("", "", "", ""));
+    assert(!aircraftMatchesHighlight("  ", "  ", "", ""));
+    assert(!aircraftMatchesHighlight("ACA12", "ACA123", "ABC123", "C-FABC"));
+    assert(!aircraftMatchesHighlight("ACA1234567", "ACA12345", "ABC123", "C-FABC"));
+    assert(!aircraftMatchesHighlight("ACA123", "ACA1234", "ABC123", "C-FABC"));
+    assert(!aircraftIdentifierEquals(nullptr, "ABC"));
+    assert(!aircraftIdentifierEquals("ABC", nullptr));
+  } else if (scenario == "highlight_cache") {
+    aircraft(3);
+    display_state.sweepLineEnabled = false;
+    display_state.aircraftLabelMode = 3;
+    strcpy(display_state.aircraft[0].icao, "ABC123");
+    strcpy(display_state.aircraft[0].registration, "REG1234567");
+    completeScene();
+    const auto baseline = hostScreen;
+    const uint32_t mapHash = staticLayerHash();
+    const uint32_t aircraftHash = aircraftLayerHash();
+    strcpy(display_state.highlightCallsign, "test00");
+    display_state.highlightColor = 0xFF00FF;
+    assert(aircraftLayerHash() != aircraftHash && staticLayerHash() == mapHash);
+    fakeNow += 120;
+    completeScene();
+    const auto pink = hostScreen;
+    assert(pink != baseline);
+    for (int y = 0; y < 480; ++y) for (int x = 0; x < 480; ++x) {
+      if (pink[y*480+x] != baseline[y*480+x]) {
+        assert(abs(x - (240 + display_state.aircraft[0].x)) <= 30);
+        assert(abs(y - (240 + display_state.aircraft[0].y)) <= 30);
+      }
+    }
+    display_state.highlightColor = 0x00FFFF;
+    fakeNow += 120;
+    completeScene();
+    assert(hostScreen != pink);
+    display_state.highlightCallsign[0] = '\0';
+    fakeNow += 120;
+    completeScene();
+    assert(hostScreen == baseline);
+    display_state.highlightColor = 0xFF00FF;
+    strcpy(display_state.highlightCallsign, " abc123 ");
+    fakeNow += 120;
+    completeScene();
+    assert(hostScreen == pink);
+    strcpy(display_state.highlightCallsign, "REG1234567");
+    fakeNow += 120;
+    completeScene();
+    assert(hostScreen == pink);
+    display_state.aircraft[0].emergencyActive = true;
+    fakeNow += 120;
+    completeScene();
+    const auto emergency = hostScreen;
+    display_state.highlightCallsign[0] = '\0';
+    fakeNow += 120;
+    completeScene();
+    assert(hostScreen == emergency);
+    display_state.aircraft[0].emergencyActive = false;
+    display_state.aircraft[0].stale = true;
+    fakeNow += 120;
+    completeScene();
+    const auto stale = hostScreen;
+    strcpy(display_state.highlightCallsign, "TEST00");
+    fakeNow += 120;
+    completeScene();
+    assert(hostScreen == stale);
+  } else if (scenario == "highlight_mid_build") {
+    aircraft(48);
+    completeScene();
+    strcpy(display_state.highlightCallsign, "TEST00");
+    display_state.highlightColor = 0xFF00FF;
+    fakeNow += 120;
+    drawFrame();
+    assert(scene_build_active);
+    strcpy(display_state.highlightCallsign, "TEST01");
+    display_state.highlightColor = 0x00FFFF;
+    completeScene();
+    assert(strcmp(scene_build_state->highlightCallsign, "TEST01") == 0);
+    assert(scene_build_state->highlightColor == 0x00FFFF);
+    strcpy(display_state.highlightCallsign, "TEST02");
+    fakeNow += 120;
+    for (unsigned i = 0; i < 100 && !scene_build_publishing; ++i) {
+      drawFrame();
+      fakeNow += 16;
+    }
+    assert(scene_build_publishing);
+    strcpy(display_state.highlightCallsign, "TEST03");
+    display_state.highlightColor = 0xFF0000;
+    completeScene();
+    assert(strcmp(scene_build_state->highlightCallsign, "TEST03") == 0);
+    compareFreshFrame();
+  } else if (scenario == "highlight_revert") {
+    aircraft(48);
+    display_state.sweepLineEnabled = false;
+    completeScene();
+    const auto baseline = hostScreen;
+    const uint32_t baselineHash = aircraftLayerHash();
+    strcpy(display_state.highlightCallsign, "TEST00");
+    display_state.highlightColor = 0xFF00FF;
+    fakeNow += 120;
+    for (unsigned i = 0; i < 100 && !scene_build_publishing; ++i) {
+      drawFrame();
+      fakeNow += 16;
+    }
+    assert(scene_build_publishing);
+    for (unsigned i = 0; i < 5; ++i) { drawFrame(); fakeNow += 16; }
+    assert(scene_publish_row > 0 && hostScreen != baseline);
+    memset(display_state.highlightCallsign, 0, sizeof(display_state.highlightCallsign));
+    display_state.highlightColor = 0;
+    assert(aircraftLayerHash() == baselineHash);
+    fakeNow += 120;
+    completeScene();
+    assert(hostScreen == baseline && !scene_refresh_required);
+  } else if (scenario == "preview") {
+    assert(argc == 3);
+    display_state.setupOpen = true;
+    display_state.wifiConnected = false;
+    display_state.wifiConnecting = true;
+    display_state.savedWifiAvailable = true;
+    display_state.setupApReady = true;
+    strcpy(display_state.wifiSsid, "Maison");
+    strcpy(display_state.setupIp, "192.168.4.1");
+    drawFrame();
+    FILE* file = fopen(argv[2], "wb");
+    assert(file);
+    fprintf(file, "P6\n480 480\n255\n");
+    for (int y = 0; y < 480; ++y) for (int x = 0; x < 480; ++x) {
+      const uint16_t c = hostScreen[y * 480 + x];
+      uint8_t rgb[] = {static_cast<uint8_t>(((c >> 11) & 31) * 255 / 31), static_cast<uint8_t>(((c >> 5) & 63) * 255 / 63), static_cast<uint8_t>((c & 31) * 255 / 31)};
+      if ((x-240)*(x-240)+(y-240)*(y-240) > 240*240) memset(rgb, 0, 3);
+      fwrite(rgb, 1, 3, file);
+    }
+    fclose(file);
+  } else {
+    assert(false && "Unknown scenario");
+  }
+}

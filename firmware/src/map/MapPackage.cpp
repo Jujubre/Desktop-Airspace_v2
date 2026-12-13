@@ -1,4 +1,5 @@
 #include "map/MapPackage.h"
+#include "map/MapRaster.h"
 
 #include <ArduinoJson.h>
 #include <HTTPClient.h>
@@ -306,13 +307,6 @@ uint32_t fnv1a(const uint16_t* data, size_t count) {
   return h;
 }
 
-uint8_t zoomForRange(double lat, uint16_t radiusNm) {
-  const double mapMeters = std::max(9000.0, static_cast<double>(radiusNm) * 1852.0 * 2.15);
-  const double metersPerPixelAtZ0 = 156543.03392 * std::max(0.18, cos(lat * M_PI / 180.0));
-  const double zoom = log((metersPerPixelAtZ0 * kStaticMapWidth) / mapMeters) / log(2.0);
-  return static_cast<uint8_t>(std::max(4.0, std::min(15.0, floor(zoom + 0.5))));
-}
-
 const char* geoapifyStyleParam(MapStyle style) {
   switch (style) {
     case MapStyle::OSMBrightGrey: return "osm-bright-grey";
@@ -426,18 +420,18 @@ bool MapPackageManager::retryDownloadForLocation(double centerLat, double center
 }
 
 bool MapPackageManager::fetchStaticRasterMap(double centerLat, double centerLon, uint16_t radiusNm, const String& geoapifyApiKey, MapStyle style) {
-  const uint8_t zoom = zoomForRange(centerLat, radiusNm);
+  const double zoom = map_raster::zoomForRange(centerLat, radiusNm);
   const char* styleParam = geoapifyStyleParam(style);
   String url = "https://maps.geoapify.com/v1/staticmap?style=" + String(styleParam);
-  url += "&width=" + String(kStaticMapWidth);
-  url += "&height=" + String(kStaticMapHeight);
+  url += "&width=" + String(map_raster::kSourceSize);
+  url += "&height=" + String(map_raster::kSourceSize);
   url += "&center=lonlat:" + String(centerLon, 6) + "," + String(centerLat, 6);
-  url += "&zoom=" + String(zoom);
+  url += "&zoom=" + String(zoom, 5);
   url += "&format=png";
   url += "&scaleFactor=1";
   url += "&apiKey=" + formEncode(geoapifyApiKey);
 
-  Serial.printf("Static map fetch: %.6f, %.6f, %u NM zoom=%u style=%s\n", centerLat, centerLon, radiusNm, zoom, styleParam);
+  Serial.printf("Static map fetch: %.6f, %.6f, %u NM zoom=%.5f style=%s\n", centerLat, centerLon, radiusNm, zoom, styleParam);
   WiFiClientSecure* client = new WiFiClientSecure();
   HTTPClient* http = new HTTPClient();
   if (!client || !http) {
@@ -475,7 +469,7 @@ bool MapPackageManager::fetchStaticRasterMap(double centerLat, double centerLon,
   }
   uint8_t* payload = nullptr;
   size_t payloadLength = 0;
-  const bool readOk = readHttpPayloadBytesBounded(*http, &payload, &payloadLength, 420000, 12000, 1200);
+  const bool readOk = readHttpPayloadBytesBounded(*http, &payload, &payloadLength, 600000, 12000, 1200);
   http->end();
   delete http;
   delete client;
@@ -525,7 +519,7 @@ bool MapPackageManager::fetchStaticRasterMap(double centerLat, double centerLon,
     if (!rasterBackground_) free(decoded);
     return false;
   }
-  if (width != kStaticMapWidth || height != kStaticMapHeight) {
+  if (width != map_raster::kSourceSize || height != map_raster::kSourceSize) {
     status_ = "static map failed: png size " + String(width) + "x" + String(height);
     Serial.println(status_);
     free(rgb);
@@ -533,9 +527,10 @@ bool MapPackageManager::fetchStaticRasterMap(double centerLat, double centerLon,
     return false;
   }
   for (size_t i = 0; i < static_cast<size_t>(kStaticMapWidth) * kStaticMapHeight; ++i) {
-    const uint8_t r = rgb[i * 3 + 0];
-    const uint8_t g = rgb[i * 3 + 1];
-    const uint8_t b = rgb[i * 3 + 2];
+    const size_t source = map_raster::sourceIndex(i % kStaticMapWidth, i / kStaticMapWidth) * 3;
+    const uint8_t r = rgb[source + 0];
+    const uint8_t g = rgb[source + 1];
+    const uint8_t b = rgb[source + 2];
     decoded[i] = static_cast<uint16_t>(((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3));
   }
   free(rgb);

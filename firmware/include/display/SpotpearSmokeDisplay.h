@@ -49,6 +49,7 @@ struct MicroRadarDisplayMapPoint {
 };
 
 struct MicroRadarDisplayState {
+  uint32_t preparationUs;
   uint16_t rangeNm;
   uint16_t aircraftReceived;
   uint16_t aircraftRendered;
@@ -94,6 +95,8 @@ struct MicroRadarDisplayState {
   uint32_t crosshairColor;
   uint32_t cardinalLabelColor;
   uint32_t ordinalLabelColor;
+  uint32_t highlightColor;
+  char highlightCallsign[11];
   bool mapEnabled;
   bool airportsEnabled;
   bool airportLabelsEnabled;
@@ -119,6 +122,14 @@ struct MicroRadarDisplayState {
   uint32_t rasterBackgroundHash;
   uint8_t mapBrightness;
   bool detailOpen;
+  bool setupOpen;
+  bool setupActive;
+  bool setupApReady;
+  bool savedWifiAvailable;
+  bool wifiConnecting;
+  char wifiSsid[33];
+  char stationIp[16];
+  char setupIp[16];
   uint16_t mapSegmentCount;
   uint8_t mapPointCount;
   MicroRadarDisplayAircraft aircraft[MICRO_RADAR_MAX_DISPLAY_AIRCRAFT];
@@ -128,4 +139,5 @@ struct MicroRadarDisplayState {
 
 bool microRadarSmokeBegin();
 void microRadarSmokeTick();
+bool microRadarSmokeFrameReady();
 void microRadarSmokeSetState(const MicroRadarDisplayState& state);

@@ -15,7 +15,6 @@ constexpr uint32_t kTlsBackgroundFreeHeap = 70000;
 constexpr uint32_t kTlsBackgroundMaxBlock = 42000;
 constexpr uint32_t kProviderMinFreeHeap = 46000;
 constexpr uint32_t kProviderLowHeapBackoffMs = 9000;
-constexpr const char* kSetupApSsid = "DesktopAirspace-Setup";
 
 String compactCallsign(String callsign) {
   callsign.trim();
@@ -314,25 +313,7 @@ void Application::begin() {
   const AppConfig cfg = config_.get();
 
   Serial.println("Application.begin: wifi");
-  WiFi.persistent(false);
-  WiFi.setSleep(false);
-  WiFi.setAutoReconnect(true);
-  WiFi.mode(WIFI_OFF);
-  delay(150);
-  WiFi.softAPdisconnect(true);
-  WiFi.disconnect(false, false);
-  delay(50);
-  if (!cfg.wifiSsid.isEmpty()) {
-    WiFi.mode(WIFI_AP_STA);
-    const bool apOk = WiFi.softAP(kSetupApSsid);
-    Serial.printf("Setup AP %s: %s, IP: %s, MAC: %s\n", kSetupApSsid, apOk ? "started" : "failed", WiFi.softAPIP().toString().c_str(), WiFi.softAPmacAddress().c_str());
-    WiFi.begin(cfg.wifiSsid.c_str(), cfg.wifiPassword.c_str());
-    Serial.printf("Wi-Fi station starting: %s\n", cfg.wifiSsid.c_str());
-  } else {
-    WiFi.mode(WIFI_AP);
-    const bool apOk = WiFi.softAP(kSetupApSsid);
-    Serial.printf("Setup AP %s: %s, IP: %s, MAC: %s\n", kSetupApSsid, apOk ? "started" : "failed", WiFi.softAPIP().toString().c_str(), WiFi.softAPmacAddress().c_str());
-  }
+  wifi_.begin(cfg.wifiSsid, cfg.wifiPassword);
 
   Serial.println("Application.begin: radar");
   radar_.configure(cfg);
@@ -342,7 +323,7 @@ void Application::begin() {
   providers_.begin();
   providers_.configure(cfg.providerMode, cfg.localReceiverUrl);
   Serial.println("Application.begin: ui");
-  ui_.begin(&radar_, &config_, &maps_);
+  ui_.begin(&radar_, &config_, &maps_, &wifi_);
   Serial.println("Application.begin: web");
   web_.begin(&config_, &radar_, &maps_, &providers_);
 
@@ -355,6 +336,14 @@ void Application::begin() {
 }
 
 void Application::loop() {
+  const uint32_t now = millis();
+  if (now - lastWifiConfigCheckMs_ >= 1000) {
+    lastWifiConfigCheckMs_ = now;
+    const AppConfig cfg = config_.get();
+    wifi_.updateCredentials(cfg.wifiSsid, cfg.wifiPassword);
+  }
+  wifi_.tick(now);
+  if (wifi_.takeMenuRequest()) ui_.openSetup();
   ui_.tick();
   yield();
 }
@@ -450,7 +439,6 @@ void Application::mapTask() {
 
 void Application::providerTask() {
   uint32_t lastWifiLogMs = 0;
-  uint32_t lastReconnectMs = 0;
   while (true) {
     if (WiFi.status() != WL_CONNECTED) {
       const uint32_t now = millis();
@@ -459,13 +447,6 @@ void Application::providerTask() {
         lastWifiLogMs = now;
         Serial.printf("Wi-Fi wait: status=%s(%d) ssid=%s rssi=%d\n", wifiStatusName(WiFi.status()), static_cast<int>(WiFi.status()),
                       cfg.wifiSsid.isEmpty() ? "<none>" : cfg.wifiSsid.c_str(), WiFi.RSSI());
-      }
-      const wl_status_t wifiStatus = WiFi.status();
-      const uint32_t reconnectDelayMs = wifiStatus == WL_NO_SSID_AVAIL ? 30000 : 15000;
-      if (!cfg.wifiSsid.isEmpty() && now - lastReconnectMs >= reconnectDelayMs) {
-        lastReconnectMs = now;
-        Serial.printf("Wi-Fi reconnect: %s\n", cfg.wifiSsid.c_str());
-        WiFi.reconnect();
       }
       vTaskDelay(pdMS_TO_TICKS(500));
       continue;
@@ -507,7 +488,7 @@ void Application::providerTask() {
       ui_.invalidate();
       if (enrichmentTaskHandle_) xTaskNotifyGive(enrichmentTaskHandle_);
     } else {
-      Serial.println("Provider poll failed");
+      Serial.printf("Provider poll failed: ms=%u status=%s\n", static_cast<unsigned>(millis() - pollStartMs), providers_.status().message.c_str());
     }
     vTaskDelay(pdMS_TO_TICKS(5000));
   }

@@ -1,4 +1,5 @@
 #include "ui/RadarUi.h"
+#include "ui/TouchGesture.h"
 
 #include "aircraft/AircraftTypeIconDb.h"
 #include "display/SpotpearSmokeDisplay.h"
@@ -26,10 +27,10 @@ constexpr int kRangeHudY0 = 430;
 constexpr int kRangeHudY1 = 462;
 constexpr uint32_t kTouchPollMs = 12;
 constexpr uint32_t kRenderFrameMs = 16;
+constexpr uint32_t kAircraftStateMs = 100;
 constexpr uint32_t kTapDebounceMs = 120;
 constexpr uint32_t kRangeDebounceMs = 650;
 constexpr uint32_t kLongPressMs = 900;
-constexpr int kDragThresholdPx = 18;
 
 uint8_t touchAddr = kGt911AddrPrimary;
 bool touchStarted = false;
@@ -94,17 +95,18 @@ bool beginTouchOnPins(int sda, int scl) {
   return false;
 }
 
-bool readTouchPoint(uint16_t* x, uint16_t* y) {
-  if (!touchStarted) return false;
+// -1 means no new sample, not a finger release.
+int readTouchPoint(uint16_t* x, uint16_t* y) {
+  if (!touchStarted) return -1;
   uint8_t status = 0;
   if (!gt911Read(touchAddr, kGt911StatusReg, &status, 1)) {
     const uint8_t alt = touchAddr == kGt911AddrPrimary ? kGt911AddrAlt : kGt911AddrPrimary;
-    if (!gt911Read(alt, kGt911StatusReg, &status, 1)) return false;
+    if (!gt911Read(alt, kGt911StatusReg, &status, 1)) return -1;
     touchAddr = alt;
   }
   lastTouchStatus = status;
   lastTouchStatusReadOk = true;
-  if ((status & 0x80) == 0) return false;
+  if ((status & 0x80) == 0) return -1;
   const uint8_t points = status & 0x0F;
   if (points == 0) {
     gt911WriteReg(touchAddr, kGt911StatusReg, 0);
@@ -113,16 +115,11 @@ bool readTouchPoint(uint16_t* x, uint16_t* y) {
   uint8_t point[8] = {};
   const bool ok = gt911Read(touchAddr, kGt911Point1Reg, point, sizeof(point));
   gt911WriteReg(touchAddr, kGt911StatusReg, 0);
-  if (!ok) return false;
+  if (!ok) return -1;
   *x = static_cast<uint16_t>(point[0] | (point[1] << 8));
   *y = static_cast<uint16_t>(point[2] | (point[3] << 8));
-  return *x < 480 && *y < 480;
+  return *x < 480 && *y < 480 ? 1 : -1;
 }
-
-struct TouchPoint {
-  uint16_t x;
-  uint16_t y;
-};
 
 TouchPoint transformTouch(uint16_t rawX, uint16_t rawY, uint8_t variant) {
   switch (variant) {
@@ -149,15 +146,6 @@ bool inRangeHud(int x, int y) {
 
 TouchPoint mapTouchPoint(uint16_t rawX, uint16_t rawY) {
   return transformTouch(rawX, rawY, 0);
-}
-
-TouchPoint unrotateTouchPoint(TouchPoint p, uint8_t rotation) {
-  switch (rotation & 0x03) {
-    case 1: return {p.y, static_cast<uint16_t>(479 - p.x)};
-    case 2: return {static_cast<uint16_t>(479 - p.x), static_cast<uint16_t>(479 - p.y)};
-    case 3: return {static_cast<uint16_t>(479 - p.y), p.x};
-    default: return p;
-  }
 }
 
 void copyLabel(char* out, const String& value) {
@@ -273,12 +261,35 @@ uint8_t classifyAircraftIcon(const Aircraft& aircraft) {
 
   return aircraft_type_icon_db::kIconNarrowJet;
 }
+uint8_t cachedAircraftIcon(const Aircraft& aircraft, uint16_t slot) {
+  struct Entry {
+    String icao, type, model, callsign;
+    uint8_t icon {0};
+    bool valid {false};
+  };
+  static Entry entries[MICRO_RADAR_MAX_DISPLAY_AIRCRAFT];
+  Entry& entry = entries[slot];
+  const String empty;
+  const String& type = aircraft.typeCode.available() ? aircraft.typeCode.value : empty;
+  const String& model = aircraft.modelName.available() ? aircraft.modelName.value : empty;
+  const String& callsign = aircraft.callsign.available() ? aircraft.callsign.value : empty;
+  if (!entry.valid || entry.icao != aircraft.icao24 || entry.type != type || entry.model != model || entry.callsign != callsign) {
+    entry.icao = aircraft.icao24;
+    entry.type = type;
+    entry.model = model;
+    entry.callsign = callsign;
+    entry.icon = classifyAircraftIcon(aircraft);
+    entry.valid = true;
+  }
+  return entry.icon;
+}
 }  // namespace
 
-bool RadarUi::begin(RadarEngine* radar, ConfigManager* config, MapPackageManager* maps) {
+bool RadarUi::begin(RadarEngine* radar, ConfigManager* config, MapPackageManager* maps, WifiSetup* wifi) {
   radar_ = radar;
   config_ = config;
   maps_ = maps;
+  wifi_ = wifi;
   microRadarSmokeBegin();
   pinMode(kTouchInt, INPUT_PULLUP);
   const int buses[][2] = {
@@ -301,6 +312,7 @@ bool RadarUi::begin(RadarEngine* radar, ConfigManager* config, MapPackageManager
 
 void RadarUi::tick() {
   static uint32_t lastSmokeFrameMs = 0;
+  static uint32_t lastStateMs = 0;
   static uint32_t lastTouchDiagMs = 0;
   static double cachedMapLat = 999.0;
   static double cachedMapLon = 999.0;
@@ -314,6 +326,10 @@ void RadarUi::tick() {
   static MicroRadarDisplaySegment cachedMapSegments[MICRO_RADAR_MAX_DISPLAY_MAP_SEGMENTS];
   static MicroRadarDisplayMapPoint cachedMapPoints[MICRO_RADAR_MAX_DISPLAY_MAP_POINTS];
   const uint32_t now = millis();
+  if (wifi_ && wifi_->takeConnectedEvent() && setupOpen_) {
+    setupOpen_ = false;
+    dragConsumed_ = true;
+  }
   handleTouch(now);
   if (now - lastTouchDiagMs >= 5000) {
     lastTouchDiagMs = now;
@@ -327,12 +343,16 @@ void RadarUi::tick() {
     Serial.printf("Touch diag: started=%d addr=0x%02X SDA=%d SCL=%d INT=%d statusOk=%d status=0x%02X\n", touchStarted ? 1 : 0,
                   touchAddr, touchSda, touchScl, digitalRead(kTouchInt), ok ? 1 : 0, status);
   }
-  if (radar_) radar_->animate(now);
-  if (now - lastSmokeFrameMs >= kRenderFrameMs) {
+  if (now - lastSmokeFrameMs >= kRenderFrameMs && microRadarSmokeFrameReady()) {
     lastSmokeFrameMs = now;
     static MicroRadarDisplayState state;
-    memset(&state, 0, sizeof(state));
-    if (radar_) {
+    const bool updateState = lastStateMs == 0 || now - lastStateMs >= kAircraftStateMs ||
+                             state.detailOpen != detailOpen_ || state.setupOpen != setupOpen_;
+    if (radar_ && updateState) {
+      const uint32_t preparationStartUs = micros();
+      lastStateMs = now;
+      radar_->animate(now, MICRO_RADAR_MAX_DISPLAY_AIRCRAFT);
+      memset(&state, 0, sizeof(state));
       const AppConfig cfg = radar_->snapshotConfig();
       state.rangeNm = cfg.rangeNm;
       state.mapEnabled = cfg.mapEnabled;
@@ -389,6 +409,8 @@ void RadarUi::tick() {
       state.crosshairColor = cfg.crosshairColor;
       state.cardinalLabelColor = cfg.cardinalLabelColor;
       state.ordinalLabelColor = cfg.ordinalLabelColor;
+      state.highlightColor = cfg.highlightColor;
+      copyText(state.highlightCallsign, sizeof(state.highlightCallsign), cfg.highlightCallsign);
       state.mapStyle = static_cast<uint8_t>(cfg.mapStyle);
       state.aircraftLabelMode = static_cast<uint8_t>(cfg.aircraftLabelMode);
       state.rasterBackgroundReady = maps_ && maps_->hasRasterBackground();
@@ -437,8 +459,8 @@ void RadarUi::tick() {
           for (uint8_t i = 0; i < state.mapPointCount; ++i) state.mapPoints[i] = cachedMapPoints[i];
         }
       }
-      radar_->snapshotVisibleAircraft(&aircraftSnapshot);
-        state.aircraftReceived = aircraftSnapshot.size();
+      radar_->snapshotVisibleAircraft(&aircraftSnapshot, MICRO_RADAR_MAX_DISPLAY_AIRCRAFT);
+        state.aircraftReceived = radar_->visibleAircraftCount();
         state.aircraftRendered = aircraftSnapshot.size() > MICRO_RADAR_MAX_DISPLAY_AIRCRAFT ? MICRO_RADAR_MAX_DISPLAY_AIRCRAFT : aircraftSnapshot.size();
         bool selectedFound = false;
         for (uint16_t i = 0; i < state.aircraftRendered; ++i) {
@@ -477,7 +499,7 @@ void RadarUi::tick() {
                    aircraftSnapshot[i].squawk.available() ? aircraftSnapshot[i].squawk.value : "");
           copyText(state.aircraft[i].emergency, sizeof(state.aircraft[i].emergency),
                    aircraftSnapshot[i].emergency.available() ? aircraftSnapshot[i].emergency.value : "");
-          state.aircraft[i].iconType = classifyAircraftIcon(aircraftSnapshot[i]);
+          state.aircraft[i].iconType = cachedAircraftIcon(aircraftSnapshot[i], i);
           if (aircraftSnapshot[i].headingDeg.available()) {
             state.aircraft[i].headingDeg = static_cast<int16_t>(aircraftSnapshot[i].headingDeg.value);
           } else if (aircraftSnapshot[i].trackDeg.available()) {
@@ -494,7 +516,16 @@ void RadarUi::tick() {
       }
       if (detailOpen_ && !selectedFound) detailOpen_ = false;
       state.detailOpen = detailOpen_;
+      state.preparationUs = micros() - preparationStartUs;
     }
+    state.setupOpen = setupOpen_;
+    state.setupActive = wifi_ && wifi_->active();
+    state.setupApReady = wifi_ && wifi_->apReady();
+    state.savedWifiAvailable = wifi_ && wifi_->hasSavedNetwork();
+    state.wifiConnecting = wifi_ && wifi_->connecting();
+    if (wifi_) copyText(state.wifiSsid, sizeof(state.wifiSsid), wifi_->ssid());
+    copyText(state.stationIp, sizeof(state.stationIp), WiFi.localIP().toString());
+    copyText(state.setupIp, sizeof(state.setupIp), WiFi.softAPIP().toString());
     state.wifiConnected = WiFi.status() == WL_CONNECTED;
     state.providerOk = state.aircraftReceived > 0;
     microRadarSmokeSetState(state);
@@ -507,41 +538,44 @@ void RadarUi::invalidate() {
   (void)radar_;
 }
 
+void RadarUi::openSetup() {
+  setupOpen_ = true;
+  detailOpen_ = false;
+  selectedIcao_ = "";
+  if (radar_) radar_->clearSelection();
+  // An automatic recovery must not turn a touch already in progress into a tap.
+  dragConsumed_ = true;
+}
+
 void RadarUi::handleTouch(uint32_t now) {
   if (!radar_ || now - lastTouchPollMs_ < kTouchPollMs) return;
   lastTouchPollMs_ = now;
   uint16_t x = 0;
   uint16_t y = 0;
-  const bool down = readTouchPoint(&x, &y);
-  TouchPoint primary {0, 0};
-  if (down) {
-    primary = mapTouchPoint(x, y);
-    primary = unrotateTouchPoint(primary, radar_->snapshotConfig().displayRotation);
+  const int sample = readTouchPoint(&x, &y);
+  const bool down = sample < 0 ? touchWasDown_ : sample > 0;
+  TouchPoint primary {lastTouchX_, lastTouchY_};
+  if (sample > 0) {
+    primary = unrotateTouchPoint(mapTouchPoint(x, y), radar_->snapshotConfig().displayRotation);
   }
   if (down && !touchWasDown_) {
     touchDownMs_ = now;
-    touchStartX_ = primary.x;
-    touchStartY_ = primary.y;
-    lastTouchX_ = primary.x;
-    lastTouchY_ = primary.y;
+    touchStartX_ = lastTouchX_ = primary.x;
+    touchStartY_ = lastTouchY_ = primary.y;
     touchStartedInRange_ = inRangeHud(primary.x, primary.y);
     dragConsumed_ = false;
-    Serial.printf("Touch raw=%u,%u mapped=%u,%u\n", x, y, primary.x, primary.y);
-    if (!detailOpen_ && !touchStartedInRange_ && inCircle(primary.x, primary.y) && now - lastTouchActionMs_ > kTapDebounceMs) {
-      if (openAircraftDetailAt(primary.x, primary.y, now)) {
-        touchWasDown_ = down;
-        return;
-      }
-    }
+    touchMoved_ = false;
   } else if (down) {
     lastTouchX_ = primary.x;
     lastTouchY_ = primary.y;
-  }
-  if (down && touchWasDown_ && now - touchDownMs_ > kLongPressMs && now - lastTouchActionMs_ > 700) {
-    if (detailOpen_ || !inRangeHud(primary.x, primary.y)) {
-      touchWasDown_ = down;
-      return;
+    if (isTouchDrag(touchStartX_, touchStartY_, primary.x, primary.y)) touchMoved_ = true;
+    if (!setupOpen_ && !dragConsumed_ && isSetupSwipe(touchStartX_, touchStartY_, primary.x, primary.y)) {
+      openSetup();
+      lastTouchActionMs_ = now;
     }
+  }
+  if (down && touchWasDown_ && !setupOpen_ && !detailOpen_ && !touchMoved_ &&
+      touchStartedInRange_ && now - touchDownMs_ > kLongPressMs && now - lastTouchActionMs_ > 700) {
     radar_->previousRange();
     persistRadarConfig();
     lastTouchActionMs_ = now;
@@ -549,8 +583,16 @@ void RadarUi::handleTouch(uint32_t now) {
   }
   if (!down && touchWasDown_) {
     const uint32_t heldMs = now - touchDownMs_;
-    if (heldMs < kLongPressMs && !dragConsumed_) {
-      if (detailOpen_) {
+    if (heldMs < kLongPressMs && !dragConsumed_ && !touchMoved_) {
+      if (setupOpen_) {
+        const SetupAction action = setupActionAt(touchStartX_, touchStartY_);
+        if (action == setupActionAt(lastTouchX_, lastTouchY_)) {
+          if (action == SetupAction::Back) setupOpen_ = false;
+          if (action == SetupAction::StartWifi && wifi_) wifi_->startSetup();
+          if (action == SetupAction::RetryWifi && wifi_) wifi_->retrySavedNetwork();
+        }
+        lastTouchActionMs_ = now;
+      } else if (detailOpen_) {
         if (touchInDetailDismiss(touchStartX_, touchStartY_) || touchInDetailDismiss(lastTouchX_, lastTouchY_)) {
           detailOpen_ = false;
           selectedIcao_ = "";
@@ -562,6 +604,7 @@ void RadarUi::handleTouch(uint32_t now) {
         persistRadarConfig();
         lastTouchActionMs_ = now;
       } else if (!touchStartedInRange_ && inCircle(touchStartX_, touchStartY_) && now - lastTouchActionMs_ > kTapDebounceMs) {
+        // Defer selection until release so an aircraft cannot intercept a swipe.
         openAircraftDetailAt(touchStartX_, touchStartY_, now);
       }
     }

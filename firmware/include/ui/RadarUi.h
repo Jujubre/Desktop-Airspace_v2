@@ -2,15 +2,17 @@
 
 #include "config/Config.h"
 #include "map/MapPackage.h"
+#include "network/WifiSetup.h"
 #include "radar/RadarEngine.h"
 
 namespace micro_radar {
 
 class RadarUi {
  public:
-  bool begin(RadarEngine* radar, ConfigManager* config, MapPackageManager* maps);
+  bool begin(RadarEngine* radar, ConfigManager* config, MapPackageManager* maps, WifiSetup* wifi);
   void tick();
   void invalidate();
+  void openSetup();
 
  private:
   void handleTouch(uint32_t now);
@@ -21,6 +23,7 @@ class RadarUi {
   RadarEngine* radar_ {nullptr};
   ConfigManager* config_ {nullptr};
   MapPackageManager* maps_ {nullptr};
+  WifiSetup* wifi_ {nullptr};
   uint32_t lastFrameMs_ {0};
   uint32_t lastTouchPollMs_ {0};
   uint32_t touchDownMs_ {0};
@@ -35,6 +38,8 @@ class RadarUi {
   bool touchWasDown_ {false};
   bool touchStartedInRange_ {false};
   bool detailOpen_ {false};
+  bool setupOpen_ {false};
+  bool touchMoved_ {false};
 };
 
 }  // namespace micro_radar

@@ -98,10 +98,29 @@ To enable it:
 
 ## Use
 
+- Swipe down from the upper part of the screen to open **Setup** (also available from aircraft details).
+- The screen shows the setup Wi-Fi name and browser address. Tap **Start setup Wi-Fi** to stop reconnecting to the saved network and reopen the hotspot, then configure Wi-Fi, location, or preferences from your phone.
+- Tap **Retry saved Wi-Fi** to try the saved connection again, or **Back** to return to the radar. The setup screen displays the network name while connecting and automatically returns to the radar once connected. Back keeps the hotspot available.
 - Tap the range value at the bottom of the screen to increase range by **5 NM**.
 - Long-press the range value at the bottom to decrease range by **5 NM**.
+- In the web panel, use **Preferences → Highlight aircraft** to enter a callsign, ICAO hex code, or registration (up to 10 characters), and choose **Aircraft Highlight Color**. Matching ignores case and surrounding spaces. Clear the identifier to disable highlighting. Emergency and stale-aircraft colors retain priority.
 - Tap an aircraft to open its details page.
 - Use the dismiss button/text on the details page to return to the radar.
+
+### Moving to another Wi-Fi network
+
+If the saved network cannot connect for 30 seconds (at boot or after a disconnection), the radar automatically opens Setup and stops retrying that network. With no saved network, Setup opens immediately.
+
+1. Connect your phone to **DesktopAirspace-Setup**. It has no password; accept your phone's option to stay connected without internet.
+2. Open **http://192.168.4.1** in your browser, or the setup address shown on the radar screen.
+3. In **Setup**, choose or enter the new Wi-Fi name, enter its password (leave blank for an open network), and press **Save Wi-Fi**. Saved credentials apply within about a second without rebooting. If connection fails, Setup returns after 30 seconds.
+4. Update latitude/longitude with **Apply Location** if you moved the radar. Other app options are in **Preferences**.
+
+Starting setup does not erase your location, API key, or display preferences. Internet radar updates pause during setup until the radar connects to a network again. Wi-Fi scans in the browser may briefly interrupt the setup connection; you can enter the network name manually.
+
+The round map uses a cropped center from a larger image, with its scale matched to the radar range. Map credits are available in Setup and at the bottom of the web control panel.
+
+These controls require firmware built from this source. The checked-in `releases/firmware.bin` is not automatically updated by source changes.
 
 ## Notes
 
@@ -116,7 +135,8 @@ To enable it:
 
 - The ESP32-S3 connects to Wi-Fi and polls public aircraft data providers for aircraft near the configured latitude/longitude and range.
 - Provider mode can be automatic or manually selected. Current providers include ADSB.lol, ADSB.fi, Airplanes.live, OpenSky, and an optional local Dump1090/Tar1090-style receiver URL.
-- Aircraft from multiple providers are merged by ICAO address, filtered by range and ground/airborne setting, then interpolated on screen so movement feels continuous between provider updates.
+- Aircraft from multiple providers are merged by ICAO address, filtered by range and ground/airborne setting, and their positions are interpolated between provider updates. Moving targets continue advancing during interpolation; delayed fixes and page transitions preserve motion continuity without rewinding an aircraft along its reported heading.
+- The sweep follows LCD refresh timing. Aircraft scenes are prepared one aircraft at a time and applied in short image bands, so a busy sky does not require one large redraw during a sweep frame. Initial map decoding and rebuilding can still briefly pause animation.
 - The map layer uses Geoapify static map images. Map style and brightness can be changed in the control panel.
 - Airport markers are fetched from Geoapify Places and drawn by the firmware over the map.
 - Tapping an aircraft opens a details page. Route and airline enrichment is fetched on demand from ADSBDB by callsign, so extra data is requested only when needed.
