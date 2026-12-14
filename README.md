@@ -99,24 +99,32 @@ To enable it:
 ## Use
 
 - Swipe down from the upper part of the screen to open **Setup** (also available from aircraft details).
-- The screen shows the setup Wi-Fi name and browser address. Tap **Start setup Wi-Fi** to stop reconnecting to the saved network and reopen the hotspot, then configure Wi-Fi, location, or preferences from your phone.
-- Tap **Retry saved Wi-Fi** to try the saved connection again, or **Back** to return to the radar. The setup screen displays the network name while connecting and automatically returns to the radar once connected. Back keeps the hotspot available.
-- Tap the range value at the bottom of the screen to increase range by **5 NM**.
-- Long-press the range value at the bottom to decrease range by **5 NM**.
+- The hotspot is off at boot, including first boot and failed saved Wi-Fi connections. Tap **Start setup Wi-Fi** on the radar screen to open **DesktopAirspace-Setup**, then configure Wi-Fi, location, or preferences from your phone. A countdown shows the remaining session time.
+- The hotspot closes as soon as Wi-Fi connects, or five minutes after activation, even if a phone is still using it. Only another tap on the radar can reopen it. Tap **Stop setup Wi-Fi** to close it early. **Retry saved Wi-Fi** tries the saved connection without opening a hotspot. **Back** returns to the radar while an already activated session keeps its original deadline.
+- The web panel and preference exports never return saved Wi-Fi passwords, Geoapify keys or admin password hashes. The Geoapify field is masked and stays blank; **Save API key** replaces it, leaving it blank preserves the saved key, and **Remove saved Geoapify key** explicitly clears it. Preference backups omit credentials; importing one preserves existing device credentials, while a different device needs them entered again.
+- Pinch with **two fingers** on the radar: spread to zoom in, bring them together to zoom out. A **ZOOM … NM/KM** indicator previews the chosen range. The range changes only after both fingers lift, in 5 NM steps between 5 and 320 NM; it is saved once per completed gesture. A third contact, a palm or interrupted contact tracking cancels the zoom. Multitouch does not activate aircraft or page controls.
+- The cached map is immediately rescaled to match the new aircraft/ring scale while the replacement map downloads. Newly uncovered areas stay blank until that image arrives. The new map is decoded separately, keeping the displayed image stable during loading.
+- The range label at the bottom is informational: tapping or holding it has no action. On-screen zoom is controlled only by two-finger pinching.
 - In the web panel, use **Preferences → Highlight aircraft** to enter a callsign, ICAO hex code, or registration (up to 10 characters), and choose **Aircraft Highlight Color**. Matching ignores case and surrounding spaces. Clear the identifier to disable highlighting. Emergency and stale-aircraft colors retain priority.
+- Swipe **left** on the radar to open the weather screen to its right; swipe **right** to return. The weather page uses the radar's configured latitude/longitude to select the nearest available METAR observation and TAF forecast within 150 NM. The two station codes and distances are shown separately.
+- Weather descriptions are in English, with icons for clear sky, clouds, rain, snow, thunderstorms, fog and freezing rain. The overview emphasizes wind/gusts, visibility in statute miles, ceiling in feet AGL and flight category; the condition icon/description and temperature use a smaller secondary line. TAF groups appear two at a time with wind, visibility and ceiling values, including TEMPO/PROB groups. Swipe up/down on the overview to see more forecast periods. Graphic times use the configured IANA time zone (Setup → Time Zone, e.g. America/Montreal), with daylight-saving rules and an EST/EDT-style label. Unknown zone names explicitly fall back to UTC.
+- Tap **METAR** or **TAF** for the full bulletin. Coded reports retain their original UTC/Zulu times and text, with colors for wind (cyan), visibility (green), cloud/ceiling groups (amber), weather (coral), time (blue), pressure (purple), and forecast changes (pink); remarks are muted. A color legend appears above the report. Use **PREV/NEXT**, or swipe vertically, to read additional pages; **BACK** returns to the weather overview. Swipe right from either view to return to the radar.
+- Weather refreshes in the background every 10 minutes (failed updates retry after one minute), with no API key required. Missing reports, failed updates, offline cached reports, METAR observations older than 90 minutes and expired TAFs are identified on screen. Changing the radar location clears the previous area's weather.
 - Tap an aircraft to open its details page.
 - Use the dismiss button/text on the details page to return to the radar.
 
 ### Moving to another Wi-Fi network
 
-If the saved network cannot connect for 30 seconds (at boot or after a disconnection), the radar automatically opens Setup and stops retrying that network. With no saved network, Setup opens immediately.
+If the saved network cannot connect for 30 seconds (at boot or after a disconnection), the radar opens the Setup screen while keeping the hotspot off. Saved network retries continue in the background. With no saved network, the Setup screen opens immediately; it still requires a physical tap to activate the hotspot.
 
-1. Connect your phone to **DesktopAirspace-Setup**. It has no password; accept your phone's option to stay connected without internet.
+1. Swipe down on the radar and tap **Start setup Wi-Fi**, then connect your phone to **DesktopAirspace-Setup**. It has no password; accept your phone's option to stay connected without internet. The session lasts at most five minutes.
 2. Open **http://192.168.4.1** in your browser, or the setup address shown on the radar screen.
 3. In **Setup**, choose or enter the new Wi-Fi name, enter its password (leave blank for an open network), and press **Save Wi-Fi**. Saved credentials apply within about a second without rebooting. If connection fails, Setup returns after 30 seconds.
 4. Update latitude/longitude with **Apply Location** if you moved the radar. Other app options are in **Preferences**.
 
 Starting setup does not erase your location, API key, or display preferences. Internet radar updates pause during setup until the radar connects to a network again. Wi-Fi scans in the browser may briefly interrupt the setup connection; you can enter the network name manually.
+
+When the new Wi-Fi connects, the hotspot closes immediately. Join the same Wi-Fi on your phone and use the radar's station address for further preferences. If setup times out, activate a new session on the radar screen.
 
 The round map uses a cropped center from a larger image, with its scale matched to the radar range. Map credits are available in Setup and at the bottom of the web control panel.
 
@@ -136,10 +144,13 @@ These controls require firmware built from this source. The checked-in `releases
 - The ESP32-S3 connects to Wi-Fi and polls public aircraft data providers for aircraft near the configured latitude/longitude and range.
 - Provider mode can be automatic or manually selected. Current providers include ADSB.lol, ADSB.fi, Airplanes.live, OpenSky, and an optional local Dump1090/Tar1090-style receiver URL.
 - Aircraft from multiple providers are merged by ICAO address, filtered by range and ground/airborne setting, and their positions are interpolated between provider updates. Moving targets continue advancing during interpolation; delayed fixes and page transitions preserve motion continuity without rewinding an aircraft along its reported heading.
+- Time-zone rules are bundled from IANA tzdata; regenerate the lookup with `python3 tools/generate_time_zones.py` after time-zone rule changes.
 - The sweep follows LCD refresh timing. Aircraft scenes are prepared one aircraft at a time and applied in short image bands, so a busy sky does not require one large redraw during a sweep frame. Initial map decoding and rebuilding can still briefly pause animation.
 - The map layer uses Geoapify static map images. Map style and brightness can be changed in the control panel.
 - Airport markers are fetched from Geoapify Places and drawn by the firmware over the map.
-- Tapping an aircraft opens a details page. Route and airline enrichment is fetched on demand from ADSBDB by callsign, so extra data is requested only when needed.
+- Tapping an aircraft opens a details page. Route and airline enrichment is fetched on demand from ADSBDB by callsign. The selected lookup takes priority over optional provider fallbacks and background map/weather work. It uses a single-aircraft snapshot to preserve TLS memory headroom.
+- Route outcomes are cached: available routes for 6 hours, unknown routes for 30 minutes, temporary failures for 30 seconds. Missing airline names do not invalidate a known origin/destination. A callsign change clears the previous flight's route; late responses cannot attach it to the new flight.
+- Aircraft details distinguish **WAITING NETWORK**, **LOADING...**, **NOT AVAILABLE**, **RETRY LATER**, **NO CALLSIGN**, and **OFFLINE**. A loading message changes to **RETRY LATER** after 8 seconds; the first lookup still depends on DNS, network availability and the external service. TCP and TLS handshake timeouts are explicitly set so a TLS stall cannot occupy the connection for its former 120-second default.
 - The web control panel is served directly by the device and is used for Wi-Fi, location, range, provider, map, and styling settings.
 
 ## License

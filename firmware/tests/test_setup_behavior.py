@@ -26,7 +26,8 @@ def setup_binary(tmp_path_factory):
 
 @pytest.mark.parametrize("scenario", [
     "first_boot", "missing_network", "bad_password", "connection_loss",
-    "manual_setup", "hotspot_failure", "clock_wrap", "gestures",
+    "manual_setup", "hotspot_failure", "clock_wrap", "hotspot_timeout",
+    "failed_join_timeout", "manual_stop", "gestures",
 ])
 def test_setup_behavior(setup_binary, scenario):
     subprocess.run([str(setup_binary), scenario], check=True)

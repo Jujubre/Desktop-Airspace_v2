@@ -1,6 +1,8 @@
 #pragma once
 
 #include <stdint.h>
+#include "aircraft/RouteLookup.h"
+#include "weather/WeatherData.h"
 
 constexpr uint16_t MICRO_RADAR_MAX_DISPLAY_AIRCRAFT = 48;
 constexpr uint16_t MICRO_RADAR_MAX_DISPLAY_MAP_SEGMENTS = 900;
@@ -21,6 +23,9 @@ struct MicroRadarDisplayAircraft {
   char modelName[24];
   char routeOrigin[8];
   char routeDestination[8];
+  bool routeCallsignValid;
+  micro_radar::RouteLookupState routeLookupState;
+  uint32_t routeLookupChangedMs;
   char squawk[6];
   char emergency[16];
   int16_t trailX[8];
@@ -51,6 +56,8 @@ struct MicroRadarDisplayMapPoint {
 struct MicroRadarDisplayState {
   uint32_t preparationUs;
   uint16_t rangeNm;
+  bool pinchActive;
+  uint16_t pinchRangeNm;
   uint16_t aircraftReceived;
   uint16_t aircraftRendered;
   uint8_t labelDensity;
@@ -120,10 +127,18 @@ struct MicroRadarDisplayState {
   bool rasterBackgroundReady;
   const uint16_t* rasterBackground;
   uint32_t rasterBackgroundHash;
+  uint16_t rasterRangeNm;
   uint8_t mapBrightness;
   bool detailOpen;
+  char weatherTimeZone[64];
+  bool weatherLocalTime;
+  bool weatherOpen;
+  uint8_t weatherView;
+  uint8_t weatherPage;
+  micro_radar::WeatherSnapshot weather;
   bool setupOpen;
   bool setupActive;
+  uint16_t setupSecondsRemaining;
   bool setupApReady;
   bool savedWifiAvailable;
   bool wifiConnecting;

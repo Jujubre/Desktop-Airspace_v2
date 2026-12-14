@@ -1,4 +1,5 @@
 #pragma once
+#include <atomic>
 
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
@@ -11,6 +12,7 @@
 #include "radar/RadarEngine.h"
 #include "ui/RadarUi.h"
 #include "web/WebServerApp.h"
+#include "weather/WeatherService.h"
 
 namespace micro_radar {
 
@@ -23,6 +25,8 @@ class Application {
   static void providerTaskEntry(void* arg);
   static void mapTaskEntry(void* arg);
   static void enrichmentTaskEntry(void* arg);
+  static void weatherTaskEntry(void* arg);
+  void weatherTask();
   void providerTask();
   void mapTask();
   void enrichmentTask();
@@ -34,10 +38,13 @@ class Application {
   RadarUi ui_;
   WebServerApp web_;
   WifiSetup wifi_;
+  WeatherService weather_;
   uint32_t lastWifiConfigCheckMs_ {0};
   TaskHandle_t providerTaskHandle_ {nullptr};
   TaskHandle_t mapTaskHandle_ {nullptr};
   TaskHandle_t enrichmentTaskHandle_ {nullptr};
+  TaskHandle_t weatherTaskHandle_ {nullptr};
+  std::atomic<bool> routeLookupWaiting_ {false};
   SemaphoreHandle_t networkMutex_ {nullptr};
 };
 

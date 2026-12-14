@@ -95,9 +95,15 @@ void RadarEngine::ingest(std::vector<Aircraft> aircraft) {
     if (old == aircraft_.end()) continue;
     incoming.selected = old->selected;
     incoming.tracked = old->tracked;
-    if (!incoming.airlineName.available() && old->airlineName.available()) incoming.airlineName = old->airlineName;
-    if (!incoming.routeOrigin.available() && old->routeOrigin.available()) incoming.routeOrigin = old->routeOrigin;
-    if (!incoming.routeDestination.available() && old->routeDestination.available()) incoming.routeDestination = old->routeDestination;
+    const bool sameFlight=incoming.callsign.available() && old->callsign.available() &&
+      sameRouteCallsign(incoming.callsign.value.c_str(),old->callsign.value.c_str());
+    if (sameFlight) {
+      if (!incoming.airlineName.available() && old->airlineName.available()) incoming.airlineName=old->airlineName;
+      if (!incoming.routeOrigin.available() && old->routeOrigin.available()) incoming.routeOrigin=old->routeOrigin;
+      if (!incoming.routeDestination.available() && old->routeDestination.available()) incoming.routeDestination=old->routeDestination;
+      incoming.routeLookupState=old->routeLookupState;
+      incoming.routeLookupChangedMs=old->routeLookupChangedMs;
+    }
     if (!incoming.operatorName.available() && old->operatorName.available()) incoming.operatorName = old->operatorName;
     if (!incoming.modelName.available() && old->modelName.available()) incoming.modelName = old->modelName;
     if (!incoming.typeCode.available() && old->typeCode.available()) incoming.typeCode = old->typeCode;
@@ -171,6 +177,18 @@ void RadarEngine::snapshotVisibleAircraft(std::vector<Aircraft>* out, size_t max
   unlock();
 }
 
+bool RadarEngine::snapshotSelectedAircraft(Aircraft* out) const {
+  if (!out) return false;
+  lock();
+  for (const auto& aircraft:aircraft_) if (aircraft.selected) {
+    *out=aircraft;
+    unlock();
+    return true;
+  }
+  unlock();
+  return false;
+}
+
 bool RadarEngine::mergeEnrichment(const Aircraft& enrichment) {
   bool updated = false;
   lock();
@@ -178,17 +196,17 @@ bool RadarEngine::mergeEnrichment(const Aircraft& enrichment) {
     const bool sameIcao = !enrichment.icao24.isEmpty() && ac.icao24 == enrichment.icao24;
     const bool sameCallsign = enrichment.callsign.available() && ac.callsign.available() && ac.callsign.value == enrichment.callsign.value;
     if (!sameIcao && !sameCallsign) continue;
-    if (enrichment.airlineName.available()) {
-      ac.airlineName = enrichment.airlineName;
-      updated = true;
-    }
-    if (enrichment.routeOrigin.available()) {
-      ac.routeOrigin = enrichment.routeOrigin;
-      updated = true;
-    }
-    if (enrichment.routeDestination.available()) {
-      ac.routeDestination = enrichment.routeDestination;
-      updated = true;
+    const bool sameFlight=enrichment.callsign.available() && ac.callsign.available() &&
+      sameRouteCallsign(enrichment.callsign.value.c_str(),ac.callsign.value.c_str());
+    if (sameFlight) {
+      if (enrichment.airlineName.available()) { ac.airlineName=enrichment.airlineName; updated=true; }
+      if (enrichment.routeOrigin.available()) { ac.routeOrigin=enrichment.routeOrigin; updated=true; }
+      if (enrichment.routeDestination.available()) { ac.routeDestination=enrichment.routeDestination; updated=true; }
+      if (enrichment.routeLookupState!=RouteLookupState::Unknown) {
+        ac.routeLookupState=enrichment.routeLookupState;
+        ac.routeLookupChangedMs=enrichment.routeLookupChangedMs;
+        updated=true;
+      }
     }
     if (enrichment.modelName.available()) {
       ac.modelName = enrichment.modelName;
@@ -371,11 +389,11 @@ void RadarEngine::animate(uint32_t nowMs, size_t maximum) {
   unlock();
 }
 
-bool RadarEngine::selectNearestDisplayPoint(int16_t x, int16_t y) {
+bool RadarEngine::selectNearestDisplayPoint(int16_t x, int16_t y, size_t maximum) {
   lock();
   int bestIndex = -1;
   int32_t bestScore = 36 * 36;
-  for (size_t i = 0; i < aircraft_.size(); ++i) {
+  for (size_t i = 0; i < std::min(maximum,aircraft_.size()); ++i) {
     const int16_t ax = static_cast<int16_t>(aircraft_[i].renderX);
     const int16_t ay = static_cast<int16_t>(aircraft_[i].renderY);
     const int32_t dx = ax - x;

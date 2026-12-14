@@ -1,10 +1,12 @@
 #define MICRO_RADAR_NATIVE_RENDER
 #include "../../../firmware_smoke/main.cpp"
 #include "map/MapRaster.h"
+#include "weather/WeatherTime.h"
 #include <assert.h>
 #include <chrono>
 #include <string>
 #include <vector>
+#include <fstream>
 
 uint32_t fakeNow = 0;
 FakeSerial Serial;
@@ -136,6 +138,33 @@ int main(int argc, char** argv) {
       drawFrame();
     }
     assert(scene_redraws - start <= 15);
+  } else if (scenario == "setup_feedback") {
+    display_state.setupOpen = true;
+    display_state.setupActive = false;
+    display_state.setupApReady = false;
+    drawFrame();
+    const auto closed = hostScreen;
+    const auto closedHash = setup_cache_hash;
+    display_state.setupActive = true;
+    display_state.setupApReady = true;
+    display_state.setupSecondsRemaining = 300;
+    strcpy(display_state.setupIp, "192.168.4.1");
+    drawFrame();
+    assert(hostScreen != closed && setup_cache_hash != closedHash);
+    const auto opened = hostScreen;
+    const auto openedHash = setup_cache_hash;
+    display_state.setupSecondsRemaining = 299;
+    drawFrame();
+    assert(hostScreen != opened && setup_cache_hash != openedHash);
+    const auto countdown = hostScreen;
+    drawFrame();
+    assert(hostScreen == countdown); // Stable seconds do not change the frame.
+    display_state.setupActive = false;
+    display_state.setupApReady = false;
+    display_state.setupSecondsRemaining = 0;
+    display_state.setupIp[0] = 0;
+    drawFrame();
+    assert(hostScreen == closed);
   } else if (scenario == "page_transitions") {
     aircraft(4);
     compareFreshFrame();
@@ -176,6 +205,166 @@ int main(int argc, char** argv) {
         assert(scene_build_state->aircraft[i].x == display_state.aircraft[i].x);
       compareFreshFrame();
     }
+  } else if (scenario == "weather_page") {
+    aircraft(12);
+    completeScene();
+    display_state.weatherOpen=true;
+    assert(micro_radar::weather::configureLocalZone("America/Montreal"));
+    strcpy(display_state.weatherTimeZone,"America/Montreal");
+    display_state.weatherLocalTime=true;
+    auto& data=display_state.weather;
+    data.hasMetar=data.hasTaf=true;
+    strcpy(data.metarStation,"CYHU"); strcpy(data.tafStation,"CYUL");
+    data.metarDistanceNm=3.4; data.tafDistanceNm=8.2;
+    data.observedAt=1797202800; data.referenceEpoch=1797206400; data.receivedMs=fakeNow;
+    data.tafFrom=1797206400; data.tafTo=1797292800;
+    data.current.icon=micro_radar::WeatherIcon::PartlyCloudy;
+    strcpy(data.current.description,"Partly cloudy"); strcpy(data.temperature,"8 C");
+    strcpy(data.current.wind,"170/8G14 kt"); strcpy(data.current.visibility,"15 sm");
+    strcpy(data.current.ceiling,"3500 ft"); strcpy(data.current.category,"VFR");
+    strcpy(data.rawMetar,"METAR CYHU 132300Z 17008G14KT 15SM SCT020 OVC035 08/02 A3019 RMK SLP226");
+    std::string taf="TAF CYUL 140000Z 1400/1506 16010KT P6SM OVC060 ";
+    for (unsigned i=0;i<8;++i) taf+="TEMPO 1405/1408 P6SM -RA BKN030 OVC060 ";
+    snprintf(data.rawTaf,sizeof(data.rawTaf),"%s",taf.c_str());
+    data.forecastCount=6;
+    for (unsigned i=0;i<6;++i) {
+      auto& period=data.forecasts[i];
+      period.from=data.tafFrom+i*7200; period.to=period.from+7200;
+      strcpy(period.change,i==1 ? "TEMPO" : i==2 ? "PROB30" : "FROM");
+      period.conditions.icon=i==1 ? micro_radar::WeatherIcon::Thunderstorm : i==2 ? micro_radar::WeatherIcon::Snow : micro_radar::WeatherIcon::Rain;
+      strcpy(period.conditions.description,i==1 ? "Thunderstorms" : i==2 ? "Light snow" : "Light rain");
+      strcpy(period.conditions.wind,"160/10 kt");
+      strcpy(period.conditions.visibility,i==1 ? "2 sm" : "6+ sm");
+      strcpy(period.conditions.ceiling,i==1 ? "800 ft" : "6000 ft");
+      strcpy(period.conditions.category,i==1 ? "IFR" : "VFR");
+    }
+    const auto save=[&](const char* name) {
+      if (argc<3) return;
+      std::ofstream output(std::string(argv[2])+"/"+name,std::ios::binary);
+      output<<"P6\n480 480\n255\n";
+      for (uint16_t pixel:hostScreen) {
+        const char rgb[]={static_cast<char>(((pixel>>11)&31)*255/31),
+                          static_cast<char>(((pixel>>5)&63)*255/63),static_cast<char>((pixel&31)*255/31)};
+        output.write(rgb,3);
+      }
+    };
+    for (uint8_t rotation=0;rotation<4;++rotation) {
+      display_state.displayRotation=rotation;
+      drawFrame();
+      const auto overview=hostScreen;
+      const uint32_t transfers=full_flushes;
+      for (unsigned i=0;i<10;++i) drawFrame();
+      assert(hostScreen==overview && full_flushes==transfers);
+      if (!rotation) save("weather-overview.ppm");
+      display_state.weatherPage=1; drawFrame(); assert(hostScreen!=overview);
+      display_state.weatherPage=0; drawFrame(); assert(hostScreen==overview);
+      display_state.weatherView=2; drawFrame();
+      const auto first=hostScreen;
+      assert(first!=overview);
+      if (!rotation) save("weather-taf.ppm");
+      display_state.weatherPage=1; drawFrame(); assert(hostScreen!=first);
+      display_state.weatherView=display_state.weatherPage=0; drawFrame();
+      assert(hostScreen==overview);
+      display_state.setupOpen=true; drawFrame();
+      display_state.setupOpen=false; drawFrame(); assert(hostScreen==overview);
+    }
+    display_state.weatherOpen=false;
+    compareFreshFrame();
+    display_state.displayRotation=0;
+    display_state.weatherOpen=true;
+    display_state.weather={}; display_state.wifiConnected=false;
+    drawFrame();
+    save("weather-offline.ppm");
+    const auto offline=hostScreen;
+    display_state.wifiConnected=true; drawFrame(); assert(hostScreen!=offline);
+  } else if (scenario == "weather_symbols") {
+    for (uint8_t style=0;style<3;++style) {
+      display_state.fontStyle=style;
+      for (const char symbol : {'+', '=', '%', '<', '>', '?'}) {
+        std::fill(framebuffer,framebuffer+480*480,0x1234);
+        char value[2] {symbol,0};
+        drawText(230,230,value,0xFFFF,2);
+        unsigned ink=0;
+        for (int y=230;y<244;++y) for (int x=230;x<240;++x)
+          ink+=framebuffer[y*480+x]!=0x1234;
+        assert(ink>=12);
+      }
+    }
+  } else if (scenario == "pinch_overlay") {
+    aircraft(48);
+    sweep_angle=35;
+    for (uint8_t rotation=0;rotation<4;++rotation) {
+      display_state.displayRotation=rotation;
+      for (bool pwm : {true,false}) {
+        backlight_pwm_ready=pwm;
+        display_state.brightness=pwm ? 240 : 80;
+        completeScene();
+        const auto baseline=hostScreen;
+        const uint32_t misses=static_cache_misses, steps=aircraft_steps;
+        const uint32_t mapHash=staticLayerHash(), skyHash=aircraftLayerHash();
+        display_state.pinchActive=true;
+        for (uint16_t range : {5,20,40,80,160,320}) {
+          display_state.pinchRangeNm=range;
+          drawFrame();
+          assert(hostScreen!=baseline);
+          assert(staticLayerHash()==mapHash && aircraftLayerHash()==skyHash);
+          assert(static_cache_misses==misses && aircraft_steps==steps);
+        }
+        display_state.pinchActive=false;
+        drawFrame();
+        assert(hostScreen==baseline);
+      }
+    }
+  } else if (scenario == "raster_zoom") {
+    std::vector<uint16_t> image(480*480,0x1234);
+    for (int y=198;y<=202;++y) for (int x=298;x<=302;++x) image[y*480+x]=0xABCD;
+    display_state.mapEnabled=display_state.rasterBackgroundReady=true;
+    display_state.rasterBackground=image.data();
+    display_state.rasterBackgroundHash=123;
+    display_state.rasterRangeNm=40;
+    display_state.mapBrightness=100;
+    display_state.sweepLineEnabled=display_state.rangeRingsEnabled=display_state.scopeEdgeEnabled=false;
+    display_state.crosshairEnabled=display_state.cardinalLabelsEnabled=display_state.ordinalLabelsEnabled=false;
+    const auto at=[&](int x,int y) {
+      DirtyRect r; includeRect(&r,x,y,x+1,y+1); r=physicalRect(r);
+      return hostScreen[r.y0*480+r.x0];
+    };
+    for (uint8_t rotation=0;rotation<4;++rotation) {
+      display_state.displayRotation=rotation;
+      display_state.rangeNm=40; completeScene(); assert(at(300,200)==0xABCD);
+      display_state.rangeNm=20; completeScene();
+      assert(at(360,160)==0xABCD && at(300,200)==0x1234);
+      display_state.rangeNm=80; completeScene();
+      assert(at(270,220)==0xABCD);
+      assert(at(100,200)==rgb888To565(display_state.waterColor));
+      // Publishing a replacement image must restore normal 1:1 sampling.
+      display_state.rasterRangeNm=80;
+      completeScene(); assert(at(300,200)==0xABCD);
+      display_state.rasterRangeNm=40;
+    }
+    display_state.rasterBackground=nullptr;
+  } else if (scenario == "route_feedback") {
+    aircraft(1);
+    display_state.detailOpen=true;
+    auto& ac=display_state.aircraft[0];
+    ac.selected=true; ac.routeCallsignValid=true;
+    ac.routeLookupState=micro_radar::RouteLookupState::Loading;
+    ac.routeLookupChangedMs=fakeNow;
+    drawFrame(); const auto loading=hostScreen;
+    fakeNow+=8000;
+    drawFrame(); assert(hostScreen!=loading);
+    const auto timedOut=hostScreen;
+    const auto transfers=full_flushes;
+    drawFrame(); assert(full_flushes==transfers && hostScreen==timedOut);
+    ac.routeLookupState=micro_radar::RouteLookupState::NotFound;
+    drawFrame(); assert(hostScreen!=timedOut);
+    const auto missing=hostScreen;
+    display_state.wifiConnected=false;
+    drawFrame(); assert(hostScreen!=missing);
+    display_state.wifiConnected=true;
+    ac.routeLookupState=micro_radar::RouteLookupState::Ready;
+    strcpy(ac.routeOrigin,"CYUL"); strcpy(ac.routeDestination,"LFPG");
+    drawFrame(); assert(hostScreen!=missing);
   } else if (scenario == "map_crop") {
     using namespace micro_radar::map_raster;
     assert(sourceIndex(0, 0) == kMargin * kSourceSize + kMargin);
@@ -346,6 +535,8 @@ int main(int argc, char** argv) {
     display_state.wifiConnected = false;
     display_state.wifiConnecting = true;
     display_state.savedWifiAvailable = true;
+    display_state.setupActive = true;
+    display_state.setupSecondsRemaining = 299;
     display_state.setupApReady = true;
     strcpy(display_state.wifiSsid, "Maison");
     strcpy(display_state.setupIp, "192.168.4.1");

@@ -1,5 +1,7 @@
 #include "ui/RadarUi.h"
 #include "ui/TouchGesture.h"
+#include "weather/WeatherFormat.h"
+#include "weather/WeatherTime.h"
 
 #include "aircraft/AircraftTypeIconDb.h"
 #include "display/SpotpearSmokeDisplay.h"
@@ -15,22 +17,21 @@ namespace {
 constexpr uint8_t kGt911AddrPrimary = 0x5D;
 constexpr uint8_t kGt911AddrAlt = 0x14;
 constexpr uint16_t kGt911StatusReg = 0x814E;
-constexpr uint16_t kGt911Point1Reg = 0x8150;
+constexpr uint16_t kGt911Point1Reg = 0x814F;
 constexpr int kTouchSda = 15;
 constexpr int kTouchScl = 7;
 constexpr int kTouchInt = 16;
 constexpr int kScreenCenter = 240;
 constexpr int kRadarRadius = 232;
-constexpr int kRangeHudX0 = 198;
-constexpr int kRangeHudX1 = 282;
-constexpr int kRangeHudY0 = 430;
-constexpr int kRangeHudY1 = 462;
+constexpr int kRangeLabelX0 = 190;
+constexpr int kRangeLabelX1 = 290;
+constexpr int kRangeLabelY0 = 418;
+constexpr int kRangeLabelY1 = 462;
 constexpr uint32_t kTouchPollMs = 12;
 constexpr uint32_t kRenderFrameMs = 16;
 constexpr uint32_t kAircraftStateMs = 100;
 constexpr uint32_t kTapDebounceMs = 120;
-constexpr uint32_t kRangeDebounceMs = 650;
-constexpr uint32_t kLongPressMs = 900;
+constexpr uint32_t kMaxTapDurationMs = 900;
 
 uint8_t touchAddr = kGt911AddrPrimary;
 bool touchStarted = false;
@@ -95,30 +96,59 @@ bool beginTouchOnPins(int sda, int scl) {
   return false;
 }
 
-// -1 means no new sample, not a finger release.
-int readTouchPoint(uint16_t* x, uint16_t* y) {
-  if (!touchStarted) return -1;
-  uint8_t status = 0;
-  if (!gt911Read(touchAddr, kGt911StatusReg, &status, 1)) {
-    const uint8_t alt = touchAddr == kGt911AddrPrimary ? kGt911AddrAlt : kGt911AddrPrimary;
-    if (!gt911Read(alt, kGt911StatusReg, &status, 1)) return -1;
-    touchAddr = alt;
+void configureMultitouch() {
+  uint8_t number=0;
+  if (!gt911Read(touchAddr,0x804C,&number,1)) {
+    Serial.println("GT911 multitouch: configuration unavailable");
+    return;
   }
-  lastTouchStatus = status;
-  lastTouchStatusReadOk = true;
-  if ((status & 0x80) == 0) return -1;
-  const uint8_t points = status & 0x0F;
-  if (points == 0) {
-    gt911WriteReg(touchAddr, kGt911StatusReg, 0);
-    return false;
+  unsigned limit=number&0x0F;
+  if (limit==1) {
+    uint8_t config[186] {};
+    bool readOk=true;
+    for (unsigned offset=0;offset<sizeof(config);offset+=32) {
+      const size_t count=min<size_t>(32,sizeof(config)-offset);
+      if (!gt911Read(touchAddr,0x8047+offset,config+offset,count)) { readOk=false; break; }
+    }
+    const uint8_t previousChecksum=config[184];
+    if (readOk && prepareGt911TwoContacts(config,sizeof(config))) {
+      const bool written=gt911WriteReg(touchAddr,0x804C,config[5]) &&
+                         gt911WriteReg(touchAddr,0x80FF,config[184]) &&
+                         gt911WriteReg(touchAddr,0x8100,1);
+      delay(20);
+      uint8_t verified=0;
+      if (written && gt911Read(touchAddr,0x804C,&verified,1) && (verified&0x0F)>=2) {
+        limit=verified&0x0F;
+      } else {
+        // Keep the original calibration if applying this one field failed.
+        gt911WriteReg(touchAddr,0x804C,number);
+        gt911WriteReg(touchAddr,0x80FF,previousChecksum);
+        gt911WriteReg(touchAddr,0x8100,1);
+        delay(20);
+      }
+    }
   }
-  uint8_t point[8] = {};
-  const bool ok = gt911Read(touchAddr, kGt911Point1Reg, point, sizeof(point));
-  gt911WriteReg(touchAddr, kGt911StatusReg, 0);
-  if (!ok) return -1;
-  *x = static_cast<uint16_t>(point[0] | (point[1] << 8));
-  *y = static_cast<uint16_t>(point[2] | (point[3] << 8));
-  return *x < 480 && *y < 480 ? 1 : -1;
+  Serial.printf("GT911 multitouch: configured=%u pinch=%s\n",limit,limit>=2 && limit<=5 ? "ready" : "unavailable");
+}
+
+// -1: no new sample; -2: transport/invalid data; zero: actual release.
+int readTouchFrame(TouchFrame* frame) {
+  if (!touchStarted || !frame) return -1;
+  uint8_t status=0;
+  if (!gt911Read(touchAddr,kGt911StatusReg,&status,1)) {
+    const uint8_t alt=touchAddr==kGt911AddrPrimary ? kGt911AddrAlt : kGt911AddrPrimary;
+    if (!gt911Read(alt,kGt911StatusReg,&status,1)) return -2;
+    touchAddr=alt;
+  }
+  lastTouchStatus=status;
+  lastTouchStatusReadOk=true;
+  if (!(status&0x80)) return -1;
+  const uint8_t count=status&0x0F;
+  uint8_t records[5*8] {};
+  const bool readOk=count<=5 && (!count || gt911Read(touchAddr,kGt911Point1Reg,records,count*8));
+  const bool acknowledged=gt911WriteReg(touchAddr,kGt911StatusReg,0);
+  if (!readOk || !acknowledged || !decodeGt911Frame(status,records,count*8,frame)) return -2;
+  return frame->count;
 }
 
 TouchPoint transformTouch(uint16_t rawX, uint16_t rawY, uint8_t variant) {
@@ -140,8 +170,8 @@ bool inCircle(int x, int y) {
   return dx * dx + dy * dy <= kRadarRadius * kRadarRadius;
 }
 
-bool inRangeHud(int x, int y) {
-  return x >= kRangeHudX0 && x <= kRangeHudX1 && y >= kRangeHudY0 && y <= kRangeHudY1;
+bool inRangeLabel(int x, int y) {
+  return x >= kRangeLabelX0 && x <= kRangeLabelX1 && y >= kRangeLabelY0 && y <= kRangeLabelY1;
 }
 
 TouchPoint mapTouchPoint(uint16_t rawX, uint16_t rawY) {
@@ -285,11 +315,12 @@ uint8_t cachedAircraftIcon(const Aircraft& aircraft, uint16_t slot) {
 }
 }  // namespace
 
-bool RadarUi::begin(RadarEngine* radar, ConfigManager* config, MapPackageManager* maps, WifiSetup* wifi) {
+bool RadarUi::begin(RadarEngine* radar, ConfigManager* config, MapPackageManager* maps, WifiSetup* wifi, WeatherService* weather) {
   radar_ = radar;
   config_ = config;
   maps_ = maps;
   wifi_ = wifi;
+  weather_ = weather;
   microRadarSmokeBegin();
   pinMode(kTouchInt, INPUT_PULLUP);
   const int buses[][2] = {
@@ -305,6 +336,7 @@ bool RadarUi::begin(RadarEngine* radar, ConfigManager* config, MapPackageManager
     }
   }
   if (!touchStarted) scanTouchBus();
+  else configureMultitouch();
   Serial.printf("GT911 touch: %s at 0x%02X SDA=%d SCL=%d INT=%d\n", touchStarted ? "ready" : "not detected", touchAddr, touchSda,
                 touchScl, kTouchInt);
   return true;
@@ -317,6 +349,8 @@ void RadarUi::tick() {
   static double cachedMapLat = 999.0;
   static double cachedMapLon = 999.0;
   static uint16_t cachedMapRange = 0;
+  static double rasterLat=999.0, rasterLon=999.0;
+  static MapStyle rasterStyle=MapStyle::DarkMatter;
   static bool cachedMapEnabled = false;
   static bool cachedAirportsEnabled = false;
   static uint32_t lastMapProjectMs = 0;
@@ -346,15 +380,29 @@ void RadarUi::tick() {
   if (now - lastSmokeFrameMs >= kRenderFrameMs && microRadarSmokeFrameReady()) {
     lastSmokeFrameMs = now;
     static MicroRadarDisplayState state;
-    const bool updateState = lastStateMs == 0 || now - lastStateMs >= kAircraftStateMs ||
-                             state.detailOpen != detailOpen_ || state.setupOpen != setupOpen_;
+    MapRasterReadGuard rasterGuard(maps_);
+    const bool updateState = forceStateRefresh_ || lastStateMs == 0 || now - lastStateMs >= kAircraftStateMs ||
+                             state.detailOpen != detailOpen_ || state.setupOpen != setupOpen_ || state.weatherOpen != weatherOpen_;
     if (radar_ && updateState) {
       const uint32_t preparationStartUs = micros();
       lastStateMs = now;
+      forceStateRefresh_ = false;
       radar_->animate(now, MICRO_RADAR_MAX_DISPLAY_AIRCRAFT);
       memset(&state, 0, sizeof(state));
       const AppConfig cfg = radar_->snapshotConfig();
       state.rangeNm = cfg.rangeNm;
+      static String lastWeatherZone;
+      static bool weatherZoneInitialized = false;
+      static bool weatherZoneValid = false;
+      if (!weatherZoneInitialized || lastWeatherZone != cfg.timeZone) {
+        lastWeatherZone = cfg.timeZone;
+        weatherZoneInitialized = true;
+        weatherZoneValid = weather::configureLocalZone(cfg.timeZone.c_str());
+        Serial.printf("Weather time zone: %s (%s)\n",cfg.timeZone.c_str(),weatherZoneValid ? "local" : "unknown; UTC fallback");
+      }
+      state.weatherLocalTime = weatherZoneValid;
+      copyText(state.weatherTimeZone, sizeof(state.weatherTimeZone), cfg.timeZone);
+      if (weather_) weather_->snapshot(cfg.homeLat, cfg.homeLon, &state.weather);
       state.mapEnabled = cfg.mapEnabled;
       state.airportsEnabled = cfg.airportsEnabled;
       state.airportLabelsEnabled = cfg.airportLabelsEnabled;
@@ -413,11 +461,9 @@ void RadarUi::tick() {
       copyText(state.highlightCallsign, sizeof(state.highlightCallsign), cfg.highlightCallsign);
       state.mapStyle = static_cast<uint8_t>(cfg.mapStyle);
       state.aircraftLabelMode = static_cast<uint8_t>(cfg.aircraftLabelMode);
-      state.rasterBackgroundReady = maps_ && maps_->hasRasterBackground();
-      state.rasterBackground = state.rasterBackgroundReady ? maps_->rasterBackground() : nullptr;
-      state.rasterBackgroundHash = state.rasterBackgroundReady ? maps_->rasterBackgroundHash() : 0;
-      state.mapLoading = maps_ && cfg.mapEnabled &&
-                         (maps_->isRefreshing() || !maps_->isCurrentForLocation(cfg.homeLat, cfg.homeLon, cfg.rangeNm, cfg.mapStyle));
+      rasterLat=cfg.homeLat;
+      rasterLon=cfg.homeLon;
+      rasterStyle=cfg.mapStyle;
       state.mapBrightness = cfg.mapBrightness;
       if (maps_ && cfg.mapEnabled) {
         const bool mapScopeChanged = fabs(cfg.homeLat - cachedMapLat) > 0.000001 || fabs(cfg.homeLon - cachedMapLon) > 0.000001 ||
@@ -495,6 +541,11 @@ void RadarUi::tick() {
                    aircraftSnapshot[i].routeOrigin.available() ? aircraftSnapshot[i].routeOrigin.value : "");
           copyText(state.aircraft[i].routeDestination, sizeof(state.aircraft[i].routeDestination),
                    aircraftSnapshot[i].routeDestination.available() ? aircraftSnapshot[i].routeDestination.value : "");
+          char routeKey[17] {};
+          state.aircraft[i].routeCallsignValid=aircraftSnapshot[i].callsign.available() &&
+            routeLookupKey(aircraftSnapshot[i].callsign.value.c_str(),routeKey,sizeof(routeKey));
+          state.aircraft[i].routeLookupState=aircraftSnapshot[i].routeLookupState;
+          state.aircraft[i].routeLookupChangedMs=aircraftSnapshot[i].routeLookupChangedMs;
           copyText(state.aircraft[i].squawk, sizeof(state.aircraft[i].squawk),
                    aircraftSnapshot[i].squawk.available() ? aircraftSnapshot[i].squawk.value : "");
           copyText(state.aircraft[i].emergency, sizeof(state.aircraft[i].emergency),
@@ -518,8 +569,30 @@ void RadarUi::tick() {
       state.detailOpen = detailOpen_;
       state.preparationUs = micros() - preparationStartUs;
     }
+    if (maps_) {
+      const MapRasterView raster=maps_->rasterForLocation(rasterLat,rasterLon,rasterStyle);
+      state.rasterBackgroundReady=raster.pixels!=nullptr;
+      state.rasterBackground=raster.pixels;
+      state.rasterBackgroundHash=raster.hash;
+      state.rasterRangeNm=raster.rangeNm;
+      state.mapLoading=state.mapEnabled && (maps_->isRefreshing() ||
+        !maps_->isCurrentForLocation(rasterLat,rasterLon,state.rangeNm,rasterStyle));
+    }
+    state.pinchActive=pinch_.preview();
+    state.pinchRangeNm=pinch_.rangeNm();
+    if (weatherView_) {
+      const uint8_t pages = weather::reportPages(weatherView_ == 1 ? state.weather.rawMetar : state.weather.rawTaf);
+      if (weatherPage_ >= pages) weatherPage_ = pages - 1;
+    } else if (weatherOpen_) {
+      const uint8_t pages = weather::forecastPages(state.weather, weather::currentEpoch(state.weather, now));
+      if (weatherPage_ >= pages) weatherPage_ = pages - 1;
+    }
+    state.weatherOpen = weatherOpen_;
+    state.weatherView = weatherView_;
+    state.weatherPage = weatherPage_;
     state.setupOpen = setupOpen_;
     state.setupActive = wifi_ && wifi_->active();
+    state.setupSecondsRemaining = wifi_ ? wifi_->secondsRemaining(now) : 0;
     state.setupApReady = wifi_ && wifi_->apReady();
     state.savedWifiAvailable = wifi_ && wifi_->hasSavedNetwork();
     state.wifiConnecting = wifi_ && wifi_->connecting();
@@ -540,6 +613,7 @@ void RadarUi::invalidate() {
 
 void RadarUi::openSetup() {
   setupOpen_ = true;
+  pinch_.cancel();
   detailOpen_ = false;
   selectedIcao_ = "";
   if (radar_) radar_->clearSelection();
@@ -550,19 +624,45 @@ void RadarUi::openSetup() {
 void RadarUi::handleTouch(uint32_t now) {
   if (!radar_ || now - lastTouchPollMs_ < kTouchPollMs) return;
   lastTouchPollMs_ = now;
-  uint16_t x = 0;
-  uint16_t y = 0;
-  const int sample = readTouchPoint(&x, &y);
-  const bool down = sample < 0 ? touchWasDown_ : sample > 0;
-  TouchPoint primary {lastTouchX_, lastTouchY_};
-  if (sample > 0) {
-    primary = unrotateTouchPoint(mapTouchPoint(x, y), radar_->snapshotConfig().displayRotation);
+  TouchFrame frame;
+  const int sample=readTouchFrame(&frame);
+  if (sample==-2) {
+    pinch_.cancel();
+    dragConsumed_=touchMoved_=true;
+    return;
+  }
+  if (sample>=0) {
+    const bool wasCaptured=pinch_.captured();
+    const PinchUpdate zoom=pinch_.update(frame,radar_->rangeNm(),!setupOpen_ && !detailOpen_ && !weatherOpen_);
+    if (!wasCaptured && pinch_.captured()) Serial.printf("Pinch begin: contacts=%u range=%u\n",frame.count,radar_->rangeNm());
+    if (zoom.consumed) {
+      dragConsumed_=touchMoved_=true;
+      touchStartedOnRangeLabel_=false;
+      touchWasDown_=frame.count>0;
+      if (zoom.commit) {
+        const uint16_t previous=radar_->rangeNm();
+        radar_->setRange(zoom.rangeNm);
+        persistRadarConfig();
+        forceStateRefresh_=true;
+        Serial.printf("Pinch commit: %u -> %u NM\n",previous,zoom.rangeNm);
+      } else if (wasCaptured && !pinch_.captured()) {
+        Serial.println("Pinch end: unchanged or cancelled");
+      }
+      return;
+    }
+  } else if (pinch_.captured()) {
+    return; // A missing GT911 sample is never a release.
+  }
+  const bool down=sample<0 ? touchWasDown_ : sample>0;
+  TouchPoint primary {lastTouchX_,lastTouchY_};
+  if (sample>0) {
+    primary=unrotateTouchPoint(mapTouchPoint(frame.contacts[0].point.x,frame.contacts[0].point.y),radar_->snapshotConfig().displayRotation);
   }
   if (down && !touchWasDown_) {
     touchDownMs_ = now;
     touchStartX_ = lastTouchX_ = primary.x;
     touchStartY_ = lastTouchY_ = primary.y;
-    touchStartedInRange_ = inRangeHud(primary.x, primary.y);
+    touchStartedOnRangeLabel_ = inRangeLabel(primary.x, primary.y);
     dragConsumed_ = false;
     touchMoved_ = false;
   } else if (down) {
@@ -572,24 +672,44 @@ void RadarUi::handleTouch(uint32_t now) {
     if (!setupOpen_ && !dragConsumed_ && isSetupSwipe(touchStartX_, touchStartY_, primary.x, primary.y)) {
       openSetup();
       lastTouchActionMs_ = now;
+    } else if (!setupOpen_ && !detailOpen_ && !dragConsumed_ &&
+               isWeatherSwipe(touchStartX_, touchStartY_, primary.x, primary.y, weatherOpen_)) {
+      weatherOpen_ = !weatherOpen_;
+      weatherView_ = weatherPage_ = 0;
+      dragConsumed_ = true;
+      lastTouchActionMs_ = now;
+      Serial.printf("Weather page: %s\n", weatherOpen_ ? "open" : "closed");
+    } else if (weatherOpen_ && !setupOpen_ && !dragConsumed_) {
+      const int direction = reportSwipe(touchStartX_, touchStartY_, primary.x, primary.y);
+      if (direction) {
+        if (direction > 0) ++weatherPage_;
+        else if (weatherPage_) --weatherPage_;
+        dragConsumed_ = true;
+      }
     }
-  }
-  if (down && touchWasDown_ && !setupOpen_ && !detailOpen_ && !touchMoved_ &&
-      touchStartedInRange_ && now - touchDownMs_ > kLongPressMs && now - lastTouchActionMs_ > 700) {
-    radar_->previousRange();
-    persistRadarConfig();
-    lastTouchActionMs_ = now;
-    dragConsumed_ = true;
   }
   if (!down && touchWasDown_) {
     const uint32_t heldMs = now - touchDownMs_;
-    if (heldMs < kLongPressMs && !dragConsumed_ && !touchMoved_) {
+    if (heldMs < kMaxTapDurationMs && !dragConsumed_ && !touchMoved_) {
       if (setupOpen_) {
         const SetupAction action = setupActionAt(touchStartX_, touchStartY_);
         if (action == setupActionAt(lastTouchX_, lastTouchY_)) {
           if (action == SetupAction::Back) setupOpen_ = false;
-          if (action == SetupAction::StartWifi && wifi_) wifi_->startSetup();
+          if (action == SetupAction::StartWifi && wifi_) {
+            if (wifi_->active()) wifi_->stopSetup();
+            else wifi_->startSetup();
+          }
           if (action == SetupAction::RetryWifi && wifi_) wifi_->retrySavedNetwork();
+        }
+        lastTouchActionMs_ = now;
+      } else if (weatherOpen_) {
+        const WeatherAction action = weatherActionAt(touchStartX_, touchStartY_, weatherView_ != 0);
+        if (action == weatherActionAt(lastTouchX_, lastTouchY_, weatherView_ != 0)) {
+          if (action == WeatherAction::Metar) { weatherView_ = 1; weatherPage_ = 0; }
+          if (action == WeatherAction::Taf) { weatherView_ = 2; weatherPage_ = 0; }
+          if (action == WeatherAction::Back) { weatherView_ = weatherPage_ = 0; }
+          if (action == WeatherAction::Next) ++weatherPage_;
+          if (action == WeatherAction::Previous && weatherPage_) --weatherPage_;
         }
         lastTouchActionMs_ = now;
       } else if (detailOpen_) {
@@ -599,16 +719,13 @@ void RadarUi::handleTouch(uint32_t now) {
           radar_->clearSelection();
           lastTouchActionMs_ = now;
         }
-      } else if (touchStartedInRange_ && inRangeHud(lastTouchX_, lastTouchY_) && now - lastTouchActionMs_ > kRangeDebounceMs) {
-        radar_->nextRange();
-        persistRadarConfig();
-        lastTouchActionMs_ = now;
-      } else if (!touchStartedInRange_ && inCircle(touchStartX_, touchStartY_) && now - lastTouchActionMs_ > kTapDebounceMs) {
+      } else if (!touchStartedOnRangeLabel_ && !inRangeLabel(lastTouchX_, lastTouchY_) &&
+                 inCircle(touchStartX_, touchStartY_) && now - lastTouchActionMs_ > kTapDebounceMs) {
         // Defer selection until release so an aircraft cannot intercept a swipe.
         openAircraftDetailAt(touchStartX_, touchStartY_, now);
       }
     }
-    touchStartedInRange_ = false;
+    touchStartedOnRangeLabel_ = false;
   }
   touchWasDown_ = down;
 }
@@ -618,20 +735,14 @@ bool RadarUi::touchInDetailDismiss(uint16_t x, uint16_t y) const {
 }
 
 bool RadarUi::openAircraftDetailAt(uint16_t x, uint16_t y, uint32_t now) {
-  const bool selected = radar_->selectNearestDisplayPoint(static_cast<int16_t>(x) - kScreenCenter, static_cast<int16_t>(y) - kScreenCenter);
+  const bool selected = radar_->selectNearestDisplayPoint(static_cast<int16_t>(x) - kScreenCenter, static_cast<int16_t>(y) - kScreenCenter, MICRO_RADAR_MAX_DISPLAY_AIRCRAFT);
   if (!selected) {
     Serial.printf("Aircraft tap miss: screen=%u,%u radar=%d,%d\n", x, y, static_cast<int>(x) - kScreenCenter, static_cast<int>(y) - kScreenCenter);
     return false;
   }
-  static std::vector<Aircraft> selectedSnapshot;
-  radar_->snapshotVisibleAircraft(&selectedSnapshot);
+  Aircraft selectedAircraft;
   selectedIcao_ = "";
-  for (const Aircraft& ac : selectedSnapshot) {
-    if (ac.selected) {
-      selectedIcao_ = ac.icao24;
-      break;
-    }
-  }
+  if (radar_->snapshotSelectedAircraft(&selectedAircraft)) selectedIcao_=selectedAircraft.icao24;
   detailOpen_ = true;
   lastTouchActionMs_ = now;
   Serial.printf("Aircraft detail open: %s at screen=%u,%u\n", selectedIcao_.c_str(), x, y);

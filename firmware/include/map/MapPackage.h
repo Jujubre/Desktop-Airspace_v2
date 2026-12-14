@@ -54,9 +54,19 @@ struct ProjectedMapPoint {
   ProjectedMapPoint(int16_t pointX, int16_t pointY, uint8_t pointKind, String pointCode = "") : x(pointX), y(pointY), kind(pointKind), code(pointCode) {}
 };
 
+struct MapRasterView {
+  const uint16_t* pixels {nullptr};
+  uint32_t hash {0};
+  uint16_t rangeNm {0};
+};
+
 class MapPackageManager {
  public:
   bool begin();
+  void lockRaster() const;
+  void unlockRaster() const;
+  // The caller keeps a raster read guard for the complete render frame.
+  MapRasterView rasterForLocation(double lat,double lon,MapStyle style) const;
   bool hasActivePackage() const;
   bool validatePackage(const String& manifestJson, const String& payloadPath, String* error);
   bool activateValidatedPackage(const String& packageId);
@@ -95,10 +105,26 @@ class MapPackageManager {
   String version_;
   String attribution_;
   uint16_t* rasterBackground_ {nullptr};
+  uint16_t* rasterBackBuffer_ {nullptr};
+  SemaphoreHandle_t rasterMutex_ {nullptr};
+  SemaphoreHandle_t rasterFetchMutex_ {nullptr};
+  double rasterCenterLat_ {999.0}, rasterCenterLon_ {999.0};
+  uint16_t rasterRangeNm_ {0};
+  MapStyle rasterStyle_ {MapStyle::DarkMatter};
   uint32_t rasterHash_ {0};
   volatile bool refreshing_ {false};
   std::vector<MapLineSegment> segments_;
   std::vector<MapPoint> points_;
+};
+
+class MapRasterReadGuard {
+ public:
+  explicit MapRasterReadGuard(const MapPackageManager* maps) : maps_(maps) { if (maps_) maps_->lockRaster(); }
+  ~MapRasterReadGuard() { if (maps_) maps_->unlockRaster(); }
+  MapRasterReadGuard(const MapRasterReadGuard&)=delete;
+  MapRasterReadGuard& operator=(const MapRasterReadGuard&)=delete;
+ private:
+  const MapPackageManager* maps_;
 };
 
 }  // namespace micro_radar

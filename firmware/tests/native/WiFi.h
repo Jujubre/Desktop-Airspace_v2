@@ -2,7 +2,7 @@
 #include "Arduino.h"
 
 enum wl_status_t { WL_DISCONNECTED, WL_CONNECTED, WL_NO_SSID_AVAIL };
-enum wifi_mode_t { WIFI_OFF, WIFI_AP, WIFI_AP_STA };
+enum wifi_mode_t { WIFI_OFF, WIFI_STA, WIFI_AP, WIFI_AP_STA };
 struct FakeIp {
   String toString() const { return "192.168.4.1"; }
 };
@@ -12,6 +12,7 @@ struct FakeWiFi {
   bool autoReconnect {true};
   bool apSucceeds {true};
   int apAttempts {0};
+  int apStops {0};
   int reconnects {0};
   int connections {0};
   String ssid;
@@ -26,6 +27,7 @@ struct FakeWiFi {
   }
   void mode(wifi_mode_t value) { currentMode = value; }
   bool softAP(const char*) { ++apAttempts; return apSucceeds; }
+  bool softAPdisconnect(bool) { ++apStops; return true; }
   FakeIp softAPIP() const { return {}; }
   FakeIp localIP() const { return {}; }
   wl_status_t status() const { return currentStatus; }

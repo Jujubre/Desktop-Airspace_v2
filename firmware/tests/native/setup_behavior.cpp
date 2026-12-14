@@ -20,11 +20,11 @@ int main(int argc, char** argv) {
   WifiSetup setup;
   if (scenario == "first_boot") {
     setup.begin("", "");
-    assert(setup.active() && setup.apReady() && !setup.hasSavedNetwork());
-    assert(WiFi.currentMode == WIFI_AP && !WiFi.autoReconnect);
+    assert(!setup.active() && !setup.apReady() && !setup.hasSavedNetwork());
+    assert(WiFi.currentMode == WIFI_STA && WiFi.apAttempts == 0);
     assert(setup.takeMenuRequest() && !setup.takeMenuRequest());
-    advance(setup, 60000);
-    assert(WiFi.connections == 0 && WiFi.reconnects == 0);
+    advance(setup, 600000);
+    assert(WiFi.connections == 0 && WiFi.reconnects == 0 && WiFi.apAttempts == 0);
   } else if (scenario == "missing_network") {
     setup.begin("Office", "saved-secret");
     assert(setup.connecting() && setup.takeMenuRequest());
@@ -32,57 +32,60 @@ int main(int argc, char** argv) {
     advance(setup, 29999);
     assert(!setup.active() && !setup.takeMenuRequest());
     advance(setup, 1);
-    assert(setup.active() && setup.takeMenuRequest());
-    assert(WiFi.currentMode == WIFI_AP && !WiFi.autoReconnect);
-    advance(setup, 120000);
-    assert(WiFi.reconnects == 0 && WiFi.connections == 1);
+    assert(!setup.active() && setup.takeMenuRequest() && !setup.connecting());
+    advance(setup, 600000);
+    assert(!setup.active() && WiFi.apAttempts == 0 && !setup.takeMenuRequest());
     setup.retrySavedNetwork();
-    assert(!setup.active() && WiFi.autoReconnect);
+    assert(setup.connecting() && WiFi.autoReconnect && WiFi.currentMode == WIFI_STA);
     assert(WiFi.ssid == "Office" && WiFi.password == "saved-secret");
   } else if (scenario == "bad_password") {
     setup.begin("Office", "wrong-secret");
     advance(setup, 15000);
     assert(WiFi.reconnects == 1 && !setup.active());
     advance(setup, 15000);
-    assert(setup.active());
-    advance(setup, 60000);
-    assert(WiFi.reconnects == 1);
+    assert(!setup.active() && WiFi.apAttempts == 0);
+    advance(setup, 600000);
+    assert(WiFi.apAttempts == 0);
   } else if (scenario == "connection_loss") {
     setup.begin("Office", "secret");
-    assert(setup.connecting() && setup.ssid() == "Office");
     WiFi.currentStatus = WL_CONNECTED;
-    advance(setup, 60000);
-    assert(!setup.active());
-    assert(!setup.connecting() && setup.takeConnectedEvent());
-    assert(!setup.takeConnectedEvent());
     advance(setup, 1000);
+    assert(!setup.active() && setup.takeConnectedEvent());
     assert(!setup.takeConnectedEvent());
+    setup.takeMenuRequest();
     WiFi.currentStatus = WL_DISCONNECTED;
-    advance(setup, 29999);
-    assert(!setup.active());
-    assert(setup.connecting());
-    advance(setup, 1);
-    assert(setup.active());
-    assert(!setup.connecting());
+    advance(setup, 30000);
+    assert(!setup.active() && setup.takeMenuRequest() && WiFi.apAttempts == 0);
+    advance(setup, 600000);
+    assert(!setup.takeMenuRequest() && WiFi.apAttempts == 0);
   } else if (scenario == "manual_setup") {
     setup.begin("Office", "secret");
     WiFi.currentStatus = WL_CONNECTED;
     setup.startSetup();
-    assert(setup.active() && setup.takeMenuRequest());
+    assert(setup.active() && setup.apReady() && setup.takeMenuRequest());
     assert(WiFi.currentMode == WIFI_AP && !WiFi.autoReconnect);
     advance(setup, 120000);
-    assert(WiFi.reconnects == 0);
+    assert(WiFi.reconnects == 0 && setup.secondsRemaining(fakeNow) == 180);
     setup.updateCredentials("Home", "home-secret");
-    assert(!setup.active() && WiFi.connections == 2);
-    assert(setup.connecting() && setup.ssid() == "Home");
+    assert(setup.active() && setup.apReady() && WiFi.connections == 2);
+    assert(WiFi.currentMode == WIFI_AP_STA && setup.connecting());
     assert(WiFi.ssid == "Home" && WiFi.password == "home-secret");
+    assert(setup.secondsRemaining(fakeNow) == 180); // New credentials do not renew the lease.
     setup.updateCredentials("Home", "home-secret");
     assert(WiFi.connections == 2);
+    WiFi.currentStatus = WL_CONNECTED;
+    advance(setup, 1);
+    assert(!setup.active() && !setup.apReady() && setup.takeConnectedEvent());
+    assert(WiFi.currentMode == WIFI_STA && WiFi.apStops == 1);
+    advance(setup, 600000);
+    assert(WiFi.apAttempts == 1); // Successful connection cannot reopen setup.
     setup.updateCredentials("Open", "");
-    assert(WiFi.password.isEmpty() && WiFi.ssid == "Open");
+    assert(WiFi.password.isEmpty() && WiFi.ssid == "Open" && !setup.active());
   } else if (scenario == "hotspot_failure") {
     WiFi.apSucceeds = false;
     setup.begin("", "");
+    assert(WiFi.apAttempts == 0);
+    setup.startSetup();
     assert(setup.active() && !setup.apReady());
     advance(setup, 4999);
     assert(WiFi.apAttempts == 1);
@@ -92,10 +95,43 @@ int main(int argc, char** argv) {
   } else if (scenario == "clock_wrap") {
     fakeNow = UINT32_MAX - 20000;
     setup.begin("Office", "secret");
-    advance(setup, 29999);
-    assert(!setup.active());
+    setup.startSetup();
+    advance(setup, WifiSetup::kSetupDurationMs - 1);
+    assert(setup.active() && setup.secondsRemaining(fakeNow) == 1);
     advance(setup, 1);
-    assert(setup.active());
+    assert(!setup.active() && !setup.apReady() && setup.secondsRemaining(fakeNow) == 0);
+    advance(setup, 600000);
+    assert(WiFi.apAttempts == 1);
+  } else if (scenario == "hotspot_timeout") {
+    setup.begin("Office", "secret");
+    setup.startSetup();
+    assert(setup.secondsRemaining(fakeNow) == 300);
+    advance(setup, 299999);
+    assert(setup.active() && setup.secondsRemaining(fakeNow) == 1);
+    advance(setup, 1);
+    assert(!setup.active() && !setup.apReady() && WiFi.currentMode == WIFI_STA);
+    assert(WiFi.autoReconnect && WiFi.connections == 2); // Resume saved Wi-Fi.
+    advance(setup, 600000);
+    assert(WiFi.apAttempts == 1);
+    setup.startSetup(); // Only another physical action may reopen it.
+    assert(setup.active() && setup.secondsRemaining(fakeNow) == 300 && WiFi.apAttempts == 2);
+  } else if (scenario == "failed_join_timeout") {
+    setup.begin("", "");
+    setup.startSetup();
+    advance(setup, 200000);
+    setup.updateCredentials("Wrong", "bad-password");
+    advance(setup, 99999);
+    assert(setup.active() && setup.secondsRemaining(fakeNow) == 1);
+    advance(setup, 1);
+    assert(!setup.active() && WiFi.currentMode == WIFI_STA && WiFi.apAttempts == 1);
+  } else if (scenario == "manual_stop") {
+    setup.begin("Office", "secret");
+    setup.startSetup();
+    setup.stopSetup();
+    assert(!setup.active() && !setup.apReady() && setup.connecting());
+    assert(WiFi.currentMode == WIFI_STA && WiFi.connections == 2);
+    advance(setup, 600000);
+    assert(WiFi.apAttempts == 1);
   } else if (scenario == "gestures") {
     assert(isSetupSwipe(240, 60, 245, 160));
     assert(isSetupSwipe(160, 140, 200, 220));

@@ -16,13 +16,6 @@ constexpr uint32_t kTlsBackgroundMaxBlock = 42000;
 constexpr uint32_t kProviderMinFreeHeap = 46000;
 constexpr uint32_t kProviderLowHeapBackoffMs = 9000;
 
-String compactCallsign(String callsign) {
-  callsign.trim();
-  callsign.replace(" ", "");
-  callsign.toUpperCase();
-  return callsign;
-}
-
 String urlEncode(const String& value) {
   String encoded;
   const char* hex = "0123456789ABCDEF";
@@ -39,23 +32,7 @@ String urlEncode(const String& value) {
   return encoded;
 }
 
-String airportCode(JsonObjectConst airport) {
-  String code = airport["icao_code"] | "";
-  if (code.isEmpty()) code = airport["iata_code"] | "";
-  return code;
-}
-
-struct RouteCacheEntry {
-  String callsign;
-  String airline;
-  String origin;
-  String destination;
-  uint32_t updatedMs {0};
-  bool valid {false};
-};
-
-RouteCacheEntry routeCache[16];
-uint8_t routeCacheCursor = 0;
+RouteLookupCache routeCache;
 
 struct AircraftMetaCacheEntry {
   String icao24;
@@ -71,7 +48,8 @@ AircraftMetaCacheEntry aircraftMetaCache[24];
 uint8_t aircraftMetaCacheCursor = 0;
 
 bool hasRouteDetails(const Aircraft& aircraft) {
-  return aircraft.airlineName.available() && aircraft.routeOrigin.available() && aircraft.routeDestination.available();
+  return aircraft.routeOrigin.available() && !aircraft.routeOrigin.value.isEmpty() &&
+         aircraft.routeDestination.available() && !aircraft.routeDestination.value.isEmpty();
 }
 
 bool hasAircraftMetadata(const Aircraft& aircraft) {
@@ -92,38 +70,14 @@ String compactIcao(String icao24) {
   return icao24;
 }
 
-bool routeCacheLookup(const String& key, const Aircraft& source, Aircraft* enrichment) {
-  if (!enrichment || key.isEmpty()) return false;
-  for (RouteCacheEntry& entry : routeCache) {
-    if (!entry.valid || entry.callsign != key) continue;
-    enrichment->icao24 = source.icao24;
-    enrichment->callsign = source.callsign;
-    if (!entry.airline.isEmpty()) enrichment->airlineName = {entry.airline, FieldState::ProviderSupplied};
-    if (!entry.origin.isEmpty()) enrichment->routeOrigin = {entry.origin, FieldState::ProviderSupplied};
-    if (!entry.destination.isEmpty()) enrichment->routeDestination = {entry.destination, FieldState::ProviderSupplied};
-    return true;
-  }
-  return false;
-}
-
-void routeCacheStore(const String& key, const Aircraft& enrichment) {
-  if (key.isEmpty()) return;
-  RouteCacheEntry* slot = nullptr;
-  for (RouteCacheEntry& entry : routeCache) {
-    if (entry.valid && entry.callsign == key) {
-      slot = &entry;
-      break;
-    }
-  }
-  if (!slot) {
-    slot = &routeCache[routeCacheCursor++ % (sizeof(routeCache) / sizeof(routeCache[0]))];
-  }
-  slot->callsign = key;
-  slot->airline = enrichment.airlineName.available() ? enrichment.airlineName.value : "";
-  slot->origin = enrichment.routeOrigin.available() ? enrichment.routeOrigin.value : "";
-  slot->destination = enrichment.routeDestination.available() ? enrichment.routeDestination.value : "";
-  slot->updatedMs = millis();
-  slot->valid = true;
+void applyRouteRecord(const RouteLookupRecord& record,const Aircraft& source,Aircraft* enrichment) {
+  enrichment->icao24=source.icao24;
+  enrichment->callsign=source.callsign;
+  enrichment->routeLookupState=record.state;
+  enrichment->routeLookupChangedMs=record.updatedMs;
+  if (record.airline[0]) enrichment->airlineName={String(record.airline),FieldState::ProviderSupplied};
+  if (record.origin[0]) enrichment->routeOrigin={String(record.origin),FieldState::ProviderSupplied};
+  if (record.destination[0]) enrichment->routeDestination={String(record.destination),FieldState::ProviderSupplied};
 }
 
 bool aircraftMetaCacheLookup(const String& key, Aircraft* enrichment) {
@@ -172,6 +126,9 @@ bool fetchAircraftMetadata(const Aircraft& source, Aircraft* enrichment, uint16_
     return false;
   }
   client->setInsecure();
+  client->setHandshakeTimeout(3);
+  client->setTimeout(2);
+  http->setConnectTimeout(1800);
   http->setTimeout(timeoutMs);
   http->setReuse(false);
   http->useHTTP10(true);
@@ -240,68 +197,58 @@ const char* wifiStatusName(wl_status_t status) {
   }
 }
 
-bool fetchRouteEnrichment(const Aircraft& source, Aircraft* enrichment, uint16_t timeoutMs = 2500) {
-  if (!enrichment || !source.callsign.available()) return false;
-  const String callsign = compactCallsign(source.callsign.value);
-  if (callsign.length() < 3) return false;
-
-  WiFiClientSecure* client = new WiFiClientSecure();
-  HTTPClient* http = new HTTPClient();
-  if (!client || !http) {
-    delete client;
-    delete http;
-    return false;
+RouteLookupRecord fetchRouteEnrichment(const Aircraft& source,uint16_t timeoutMs=1800) {
+  RouteLookupRecord result;
+  result.state=RouteLookupState::RetryLater;
+  if (!source.callsign.available() || !routeLookupKey(source.callsign.value.c_str(),result.callsign,sizeof(result.callsign))) {
+    result.state=RouteLookupState::NotFound;
+    return result;
   }
-  client->setInsecure();
-  http->setTimeout(timeoutMs);
-  http->setReuse(false);
-  http->useHTTP10(true);
-  http->setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
-  const String url = "https://api.adsbdb.com/v0/callsign/" + callsign;
-  if (!http->begin(*client, url)) {
-    delete http;
-    delete client;
-    return false;
+  WiFiClientSecure client;
+  HTTPClient http;
+  client.setInsecure();
+  client.setHandshakeTimeout(3);
+  client.setTimeout(2);
+  http.setConnectTimeout(1800);
+  http.setTimeout(timeoutMs);
+  http.setReuse(false);
+  http.useHTTP10(true);
+  const String url="https://api.adsbdb.com/v0/callsign/"+urlEncode(String(result.callsign));
+  if (!http.begin(client,url)) return result;
+  const int code=http.GET();
+  if (code!=200) {
+    if (code==404 || code==400) result.state=RouteLookupState::NotFound;
+    Serial.printf("Route lookup HTTP %d: %s\n",code,result.callsign);
+    http.end();
+    return result;
   }
-  const int code = http->GET();
-  if (code != 200) {
-    Serial.printf("Route enrich HTTP %d: %s\n", code, callsign.c_str());
-    http->end();
-    delete http;
-    delete client;
-    return false;
-  }
-  Stream& stream = http->getStream();
+  Stream& stream=http.getStream();
+  stream.setTimeout(timeoutMs);
+  JsonDocument filter;
+  auto fields=filter["response"]["flightroute"];
+  fields["airline"]["name"]=true;
+  fields["origin"]["icao_code"]=true; fields["origin"]["iata_code"]=true;
+  fields["destination"]["icao_code"]=true; fields["destination"]["iata_code"]=true;
   JsonDocument doc;
-  const DeserializationError err = deserializeJson(doc, stream);
-  http->end();
-  delete http;
-  delete client;
-
-  if (err != DeserializationError::Ok) {
-    Serial.printf("Route enrich JSON failed: %s\n", callsign.c_str());
-    return false;
+  const auto error=deserializeJson(doc,stream,DeserializationOption::Filter(filter));
+  http.end();
+  if (error) {
+    Serial.printf("Route lookup JSON failed: %s\n",result.callsign);
+    return result;
   }
-  JsonObject route = doc["response"]["flightroute"].as<JsonObject>();
-  if (route.isNull()) {
-    Serial.printf("Route enrich empty: %s\n", callsign.c_str());
-    return false;
-  }
-  const String airline = route["airline"]["name"] | "";
-  const String origin = airportCode(route["origin"].as<JsonObjectConst>());
-  const String destination = airportCode(route["destination"].as<JsonObjectConst>());
-  if (airline.isEmpty() && origin.isEmpty() && destination.isEmpty()) {
-    Serial.printf("Route enrich no useful fields: %s\n", callsign.c_str());
-    return false;
-  }
-
-  enrichment->icao24 = source.icao24;
-  enrichment->callsign = source.callsign;
-  if (!airline.isEmpty()) enrichment->airlineName = {airline, FieldState::ProviderSupplied};
-  if (!origin.isEmpty()) enrichment->routeOrigin = {origin, FieldState::ProviderSupplied};
-  if (!destination.isEmpty()) enrichment->routeDestination = {destination, FieldState::ProviderSupplied};
-  Serial.printf("Route enrich ok: %s %s %s>%s\n", callsign.c_str(), airline.c_str(), origin.c_str(), destination.c_str());
-  return true;
+  JsonObjectConst route=doc["response"]["flightroute"].as<JsonObjectConst>();
+  result.state=RouteLookupState::NotFound;
+  if (route.isNull()) return result;
+  const char* airline=route["airline"]["name"] | "";
+  const char* origin=route["origin"]["icao_code"] | "";
+  const char* destination=route["destination"]["icao_code"] | "";
+  if (!origin[0]) origin=route["origin"]["iata_code"] | "";
+  if (!destination[0]) destination=route["destination"]["iata_code"] | "";
+  snprintf(result.airline,sizeof(result.airline),"%s",airline);
+  snprintf(result.origin,sizeof(result.origin),"%s",origin);
+  snprintf(result.destination,sizeof(result.destination),"%s",destination);
+  if (result.origin[0] && result.destination[0]) result.state=RouteLookupState::Ready;
+  return result;
 }
 
 }  // namespace
@@ -321,9 +268,11 @@ void Application::begin() {
   maps_.begin();
   Serial.println("Application.begin: providers");
   providers_.begin();
+  providers_.setInteractivePending(&routeLookupWaiting_);
   providers_.configure(cfg.providerMode, cfg.localReceiverUrl);
   Serial.println("Application.begin: ui");
-  ui_.begin(&radar_, &config_, &maps_, &wifi_);
+  weather_.begin();
+  ui_.begin(&radar_, &config_, &maps_, &wifi_, &weather_);
   Serial.println("Application.begin: web");
   web_.begin(&config_, &radar_, &maps_, &providers_);
 
@@ -332,7 +281,8 @@ void Application::begin() {
   Serial.println("Application.begin: map task");
   xTaskCreatePinnedToCore(mapTaskEntry, "map", 12288, this, 0, &mapTaskHandle_, 1);
   Serial.println("Application.begin: enrichment task");
-  xTaskCreatePinnedToCore(enrichmentTaskEntry, "enrich", 10240, this, 0, &enrichmentTaskHandle_, 0);
+  xTaskCreatePinnedToCore(enrichmentTaskEntry, "enrich", 10240, this, 1, &enrichmentTaskHandle_, 0);
+  xTaskCreatePinnedToCore(weatherTaskEntry, "weather", 10240, this, 0, &weatherTaskHandle_, 0);
 }
 
 void Application::loop() {
@@ -342,7 +292,7 @@ void Application::loop() {
     const AppConfig cfg = config_.get();
     wifi_.updateCredentials(cfg.wifiSsid, cfg.wifiPassword);
   }
-  wifi_.tick(now);
+  wifi_.tick(millis());
   if (wifi_.takeMenuRequest()) ui_.openSetup();
   ui_.tick();
   yield();
@@ -360,6 +310,27 @@ void Application::enrichmentTaskEntry(void* arg) {
   static_cast<Application*>(arg)->enrichmentTask();
 }
 
+void Application::weatherTaskEntry(void* arg) {
+  static_cast<Application*>(arg)->weatherTask();
+}
+
+void Application::weatherTask() {
+  // Let the initial aircraft and map requests start first.
+  vTaskDelay(pdMS_TO_TICKS(15000));
+  while (true) {
+    const AppConfig cfg = config_.get();
+    if (!routeLookupWaiting_.load(std::memory_order_relaxed) &&
+        weather_.due(cfg.homeLat, cfg.homeLon, millis()) && WiFi.status() == WL_CONNECTED &&
+        ESP.getFreeHeap() >= kTlsBackgroundFreeHeap && ESP.getMaxAllocHeap() >= kTlsBackgroundMaxBlock) {
+      if (!networkMutex_ || xSemaphoreTake(networkMutex_, pdMS_TO_TICKS(500)) == pdTRUE) {
+        weather_.refresh(cfg.homeLat, cfg.homeLon);
+        if (networkMutex_) xSemaphoreGive(networkMutex_);
+      }
+    }
+    vTaskDelay(pdMS_TO_TICKS(1000));
+  }
+}
+
 void Application::mapTask() {
   uint32_t lastAttemptMs = 0;
   uint32_t lastAirportAttemptMs = 0;
@@ -371,6 +342,10 @@ void Application::mapTask() {
   double lastAirportLon = 999.0;
   uint16_t lastAirportRange = 0;
   while (true) {
+    if (routeLookupWaiting_.load(std::memory_order_relaxed)) {
+      vTaskDelay(pdMS_TO_TICKS(150));
+      continue;
+    }
     const AppConfig cfg = config_.get();
     const bool scopeChanged = fabs(cfg.homeLat - lastLat) > 0.000001 || fabs(cfg.homeLon - lastLon) > 0.000001 || cfg.rangeNm != lastRange;
     const uint32_t retryDelayMs = scopeChanged ? 0 : 10000;
@@ -495,101 +470,119 @@ void Application::providerTask() {
 }
 
 void Application::enrichmentTask() {
-  String lastSelectedAttempt;
-  uint32_t lastSelectedAttemptMs = 0;
-  uint32_t lastMetadataAttemptMs = 0;
+  String lastMetaKey;
+  uint32_t lastMetaAttemptMs=0;
   while (true) {
-    if (WiFi.status() != WL_CONNECTED) {
-      vTaskDelay(pdMS_TO_TICKS(3000));
+    if (WiFi.status()!=WL_CONNECTED) {
+      routeLookupWaiting_.store(false,std::memory_order_relaxed);
+      ulTaskNotifyTake(pdTRUE,pdMS_TO_TICKS(500));
       continue;
     }
-    const auto aircraft = radar_.snapshotVisibleAircraft();
-    const Aircraft* selected = nullptr;
-    for (const Aircraft& ac : aircraft) {
-      if (ac.selected) {
-        selected = &ac;
-        break;
-      }
-    }
-    const Aircraft* candidate = selected;
-    const bool selectedPriority = selected != nullptr;
-    if (!candidate) {
-      ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(500));
+    Aircraft selectedAircraft;
+    if (!radar_.snapshotSelectedAircraft(&selectedAircraft)) {
+      routeLookupWaiting_.store(false,std::memory_order_relaxed);
+      ulTaskNotifyTake(pdTRUE,pdMS_TO_TICKS(250));
       continue;
     }
-    const String metaKey = compactIcao(candidate->icao24);
-    const bool needsMeta = !hasAircraftMetadata(*candidate) && metaKey.length() >= 4;
-    const bool needsRoute = candidate->callsign.available() && !candidate->callsign.value.isEmpty() && !hasRouteDetails(*candidate);
-    const String key = candidate->callsign.available() ? compactCallsign(candidate->callsign.value) : "";
-    const uint32_t now = millis();
+    const Aircraft* candidate=&selectedAircraft;
+    const uint32_t now=millis();
+    char key[17] {};
+    const bool validCallsign=candidate->callsign.available() &&
+      routeLookupKey(candidate->callsign.value.c_str(),key,sizeof(key));
+    bool needsRoute=validCallsign && !hasRouteDetails(*candidate);
     Aircraft enrichment;
-    if (needsRoute && key.length() >= 3 && routeCacheLookup(key, *candidate, &enrichment)) {
-      radar_.mergeEnrichment(enrichment);
-      ui_.invalidate();
-      ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(80));
-      continue;
-    }
-    if (!needsRoute && needsMeta && aircraftMetaCacheLookup(metaKey, &enrichment)) {
-      radar_.mergeEnrichment(enrichment);
-      ui_.invalidate();
-      ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(80));
-      continue;
-    }
-    const String throttleKey = needsRoute ? key : metaKey;
-    if (throttleKey.length() < 3) {
-      ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(250));
-      continue;
-    }
-    if (selectedPriority && throttleKey == lastSelectedAttempt && now - lastSelectedAttemptMs < 5000) {
-      ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(150));
-      continue;
-    }
-    if (!needsRoute && needsMeta && now - lastMetadataAttemptMs < 2500) {
-      ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(500));
-      continue;
-    }
-    if (needsRoute && !tlsHeadroomOk(true)) {
-      Serial.printf("Enrich skip: low TLS heap free=%u max=%u selected=%d\n", static_cast<unsigned>(ESP.getFreeHeap()),
-                    static_cast<unsigned>(ESP.getMaxAllocHeap()), 1);
-      ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(700));
-      continue;
-    }
-    if (networkMutex_ && xSemaphoreTake(networkMutex_, pdMS_TO_TICKS(350)) != pdTRUE) {
-      ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(160));
-      continue;
-    }
-    if (needsRoute && !tlsHeadroomOk(true)) {
-      if (networkMutex_) xSemaphoreGive(networkMutex_);
-      Serial.printf("Enrich skip after lock: low TLS heap free=%u max=%u selected=%d\n", static_cast<unsigned>(ESP.getFreeHeap()),
-                    static_cast<unsigned>(ESP.getMaxAllocHeap()), 1);
-      ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(700));
-      continue;
-    }
-    bool ok = false;
-    if (needsRoute) {
-      Serial.printf("Route enrich selected attempt: %s\n", key.c_str());
-      ok = fetchRouteEnrichment(*candidate, &enrichment, 1800);
-      if (!ok) {
-        Serial.println("Route enrich unavailable: ADSBDB failed or has no route");
+    if (validCallsign) {
+      if (const auto cached=routeCache.lookup(key,now)) {
+        if (candidate->routeLookupState!=cached->state || candidate->routeLookupChangedMs!=cached->updatedMs) {
+          applyRouteRecord(*cached,*candidate,&enrichment);
+          radar_.mergeEnrichment(enrichment);
+        }
+        needsRoute=false;
+      } else if (!needsRoute && candidate->routeLookupState!=RouteLookupState::Ready) {
+        enrichment.icao24=candidate->icao24;
+        enrichment.callsign=candidate->callsign;
+        enrichment.routeLookupState=RouteLookupState::Ready;
+        enrichment.routeLookupChangedMs=now;
+        radar_.mergeEnrichment(enrichment);
       }
-    } else if (needsMeta) {
-      Serial.printf("Aircraft meta %s attempt: %s\n", selectedPriority ? "selected" : "prefetch", metaKey.c_str());
-      ok = fetchAircraftMetadata(*candidate, &enrichment, 1000);
     }
-    if (networkMutex_) xSemaphoreGive(networkMutex_);
-    if (selectedPriority) {
-      lastSelectedAttempt = throttleKey;
-      lastSelectedAttemptMs = millis();
-    }
-    if (needsMeta) lastMetadataAttemptMs = millis();
-    if (ok) {
-      if (needsRoute) routeCacheStore(key, enrichment);
-      else if (needsMeta) aircraftMetaCacheStore(metaKey, enrichment);
-      else routeCacheStore(key, enrichment);
+    if (needsRoute) {
+      enrichment=Aircraft{};
+      enrichment.icao24=candidate->icao24;
+      enrichment.callsign=candidate->callsign;
+      if (candidate->routeLookupState!=RouteLookupState::Queued) {
+        enrichment.routeLookupState=RouteLookupState::Queued;
+        enrichment.routeLookupChangedMs=now;
+        radar_.mergeEnrichment(enrichment);
+      }
+      routeLookupWaiting_.store(true,std::memory_order_relaxed);
+      if (networkMutex_ && xSemaphoreTake(networkMutex_,pdMS_TO_TICKS(350))!=pdTRUE) {
+        ulTaskNotifyTake(pdTRUE,pdMS_TO_TICKS(80));
+        continue;
+      }
+      // Selection may have changed while the shared connection was busy.
+      Aircraft current;
+      const bool stillSelected=radar_.snapshotSelectedAircraft(&current) &&
+        current.icao24==candidate->icao24 && current.callsign.available() &&
+        sameRouteCallsign(current.callsign.value.c_str(),key);
+      if (!stillSelected) {
+        if (networkMutex_) xSemaphoreGive(networkMutex_);
+        routeLookupWaiting_.store(false,std::memory_order_relaxed);
+        continue;
+      }
+      // Memory used by the previous TLS request must be released before we
+      // decide whether this lookup can run; checking before the mutex can starve it.
+      if (!tlsHeadroomOk(true)) {
+        if (networkMutex_) xSemaphoreGive(networkMutex_);
+        routeLookupWaiting_.store(false,std::memory_order_relaxed);
+        RouteLookupRecord record;
+        snprintf(record.callsign,sizeof(record.callsign),"%s",key);
+        record.state=RouteLookupState::RetryLater;
+        record.updatedMs=millis();
+        routeCache.store(record,record.updatedMs);
+        applyRouteRecord(record,*candidate,&enrichment);
+        radar_.mergeEnrichment(enrichment);
+        Serial.printf("Route lookup deferred: low heap free=%u max=%u\n",ESP.getFreeHeap(),ESP.getMaxAllocHeap());
+        ulTaskNotifyTake(pdTRUE,pdMS_TO_TICKS(150));
+        continue;
+      }
+      const uint32_t start=millis();
+      enrichment.routeLookupState=RouteLookupState::Loading;
+      enrichment.routeLookupChangedMs=start;
       radar_.mergeEnrichment(enrichment);
-      ui_.invalidate();
+      auto record=fetchRouteEnrichment(*candidate,1800);
+      record.updatedMs=millis();
+      if (networkMutex_) xSemaphoreGive(networkMutex_);
+      routeLookupWaiting_.store(false,std::memory_order_relaxed);
+      routeCache.store(record,record.updatedMs);
+      enrichment=Aircraft{};
+      applyRouteRecord(record,*candidate,&enrichment);
+      radar_.mergeEnrichment(enrichment);
+      Serial.printf("Route lookup complete: %s state=%u ms=%lu\n",key,static_cast<unsigned>(record.state),
+                    static_cast<unsigned long>(millis()-start));
+      ulTaskNotifyTake(pdTRUE,pdMS_TO_TICKS(100));
+      continue;
     }
-    ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(120));
+    routeLookupWaiting_.store(false,std::memory_order_relaxed);
+    // Route success or an explicit failure never prevents aircraft metadata.
+    const String metaKey=compactIcao(candidate->icao24);
+    if (!hasAircraftMetadata(*candidate) && metaKey.length()>=4) {
+      Aircraft metadata;
+      if (aircraftMetaCacheLookup(metaKey,&metadata)) {
+        radar_.mergeEnrichment(metadata);
+      } else if (metaKey!=lastMetaKey || now-lastMetaAttemptMs>=60000) {
+        if (tlsHeadroomOk(true) && (!networkMutex_ || xSemaphoreTake(networkMutex_,pdMS_TO_TICKS(150))==pdTRUE)) {
+          lastMetaKey=metaKey;
+          lastMetaAttemptMs=millis();
+          if (tlsHeadroomOk(true) && fetchAircraftMetadata(*candidate,&metadata,1000)) {
+            aircraftMetaCacheStore(metaKey,metadata);
+            radar_.mergeEnrichment(metadata);
+          }
+          if (networkMutex_) xSemaphoreGive(networkMutex_);
+        }
+      }
+    }
+    ulTaskNotifyTake(pdTRUE,pdMS_TO_TICKS(200));
   }
 }
 

@@ -111,8 +111,10 @@ bool AdsbExchangeJsonProvider::fetchAircraft(geo::Location origin, uint16_t radi
   WiFiClientSecure secureClient;
   if (secure) {
     secureClient.setInsecure();
+    secureClient.setHandshakeTimeout(5);
   }
   HTTPClient http;
+  http.setConnectTimeout(2500);
   http.setTimeout(3500);
   http.setReuse(false);
   http.useHTTP10(true);
@@ -219,7 +221,9 @@ bool AdsbExchangeJsonProvider::fetchOptionalRoute(Aircraft* aircraft) {
 
   WiFiClientSecure client;
   client.setInsecure();
+    client.setHandshakeTimeout(5);
   HTTPClient http;
+  http.setConnectTimeout(2500);
   http.setTimeout(2500);
   http.setReuse(false);
   http.useHTTP10(true);

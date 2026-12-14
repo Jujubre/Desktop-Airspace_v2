@@ -14,6 +14,8 @@
 #include "../firmware/include/display/SpotpearSmokeDisplay.h"
 #include "AircraftSprite.inc"
 #include "../firmware/include/aircraft/AircraftHighlight.h"
+#include "../firmware/include/weather/WeatherFormat.h"
+#include "../firmware/include/map/MapRaster.h"
 
 #include <string.h>
 
@@ -23,7 +25,7 @@ constexpr int kHeight = 480;
 constexpr int kScopeRadius = 236;
 constexpr int kScopeEdgeRadius = 235;
 constexpr int kProjectionRadius = 232;
-constexpr const char* kRendererRevision = "layered-r21-motion-continuity";
+constexpr const char* kRendererRevision = "layered-r27-manual-hotspot";
 
 #ifndef MICRO_RADAR_NATIVE_RENDER
 constexpr gpio_num_t kSpiCs = GPIO_NUM_42;
@@ -37,6 +39,8 @@ constexpr ledc_timer_t kBacklightTimer = LEDC_TIMER_0;
 esp_lcd_panel_handle_t panel = nullptr;
 uint16_t* framebuffer = nullptr;
 uint16_t* static_framebuffer = nullptr;
+int16_t raster_source_x[kWidth] {};
+int16_t raster_source_y[kHeight] {};
 uint16_t* scene_framebuffer = nullptr;
 uint16_t* scene_build_framebuffer = nullptr;
 MicroRadarDisplayState* scene_build_state = nullptr;
@@ -199,6 +203,7 @@ uint32_t staticLayerHash() {
   h = hashBytes(h, &displayState().mapWaterLineColor, sizeof(displayState().mapWaterLineColor));
   h = hashBytes(h, &displayState().rasterBackgroundReady, sizeof(displayState().rasterBackgroundReady));
   h = hashBytes(h, &displayState().rasterBackgroundHash, sizeof(displayState().rasterBackgroundHash));
+  h = hashBytes(h, &displayState().rasterRangeNm, sizeof(displayState().rasterRangeNm));
   h = hashBytes(h, &displayState().mapBrightness, sizeof(displayState().mapBrightness));
   h = hashBytes(h, &displayState().rangeRingColor, sizeof(displayState().rangeRingColor));
   h = hashBytes(h, &displayState().crosshairColor, sizeof(displayState().crosshairColor));
@@ -249,6 +254,10 @@ uint32_t detailLayerHash() {
   for (uint16_t i = 0; i < rendered; ++i) {
     if (!displayState().aircraft[i].selected) continue;
     h = hashBytes(h, &displayState().aircraft[i], sizeof(displayState().aircraft[i]));
+    const bool lookupExpired=displayState().aircraft[i].routeLookupState==micro_radar::RouteLookupState::Loading &&
+      millis()-displayState().aircraft[i].routeLookupChangedMs>=8000;
+    h = hashBytes(h,&lookupExpired,sizeof(lookupExpired));
+    h = hashBytes(h,&displayState().wifiConnected,sizeof(displayState().wifiConnected));
     return h;
   }
   return h;
@@ -309,7 +318,8 @@ void includeSweepRect(DirtyRect* r, float angleDeg, uint8_t widthDeg) {
 }
 
 void includeDynamicRect(DirtyRect* r, bool includeAircraft) {
-  if (!displayState().wifiConnected || displayState().mapLoading) includeRect(r, 112, 82, 368, 126);
+  if (displayState().pinchActive) includeRect(r, 104, 78, 376, 138);
+  else if (!displayState().wifiConnected || displayState().mapLoading) includeRect(r, 112, 82, 368, 126);
   if (displayState().sweepLineEnabled) {
     const uint8_t width = displayState().sweepFadeWidthDeg ? displayState().sweepFadeWidthDeg : 24;
     includeSweepRect(r, sweep_angle, width);
@@ -1088,6 +1098,10 @@ uint8_t glyphRow(char c, int row) {
     case '7': { static const uint8_t g[] = {0x1F,0x01,0x02,0x04,0x08,0x08,0x08}; return g[row]; }
     case '8': { static const uint8_t g[] = {0x0E,0x11,0x11,0x0E,0x11,0x11,0x0E}; return g[row]; }
     case '9': { static const uint8_t g[] = {0x0E,0x11,0x11,0x0F,0x01,0x01,0x0E}; return g[row]; }
+    case '+': { static const uint8_t g[] = {0x00,0x04,0x04,0x1F,0x04,0x04,0x00}; return g[row]; }
+    case '=': { static const uint8_t g[] = {0x00,0x00,0x1F,0x00,0x1F,0x00,0x00}; return g[row]; }
+    case '%': { static const uint8_t g[] = {0x19,0x1A,0x02,0x04,0x08,0x0B,0x13}; return g[row]; }
+    case '?': { static const uint8_t g[] = {0x0E,0x11,0x01,0x02,0x04,0x00,0x04}; return g[row]; }
     case '-': { static const uint8_t g[] = {0x00,0x00,0x00,0x1F,0x00,0x00,0x00}; return g[row]; }
     case '.': { static const uint8_t g[] = {0x00,0x00,0x00,0x00,0x00,0x0C,0x0C}; return g[row]; }
     case '/': { static const uint8_t g[] = {0x01,0x02,0x02,0x04,0x08,0x08,0x10}; return g[row]; }
@@ -1352,6 +1366,16 @@ void drawScopeText(int x, int y, const char* value, uint16_t color, int scale = 
 }
 
 void drawStatusOverlay() {
+  if (displayState().pinchActive) {
+    char label[28] {};
+    const unsigned range=displayState().metricUnits ? displayState().pinchRangeNm*1852/1000 : displayState().pinchRangeNm;
+    snprintf(label,sizeof(label),"ZOOM %u %s",range,displayState().metricUnits ? "KM" : "NM");
+    const uint16_t color=rgb565(104,236,215);
+    fillRectAlpha(112,84,256,47,rgb565(0,12,18),255);
+    drawTextSoft(240-textWidth(label,2)/2,91,label,color,2);
+    drawTextSoft(240-textWidth("RELEASE TO APPLY")/2,116,"RELEASE TO APPLY",rgb565(193,223,224),1);
+    return;
+  }
   const char* value = nullptr;
   uint16_t color = rgb565(255, 34, 34);
   if (!displayState().wifiConnected) {
@@ -1533,7 +1557,7 @@ void drawAircraftDetailPage() {
     char heading[18] = {};
     char squawk[18] = {};
     char airline[22] = {};
-    char route[18] = {};
+    char route[24] = {};
     char identity[32] = {};
     if (selected->altitudeFt > 0) snprintf(altitude, sizeof(altitude), "FL%ld", static_cast<long>(selected->altitudeFt / 100));
     if (selected->speedKt > 0) snprintf(speed, sizeof(speed), "%u KT", static_cast<unsigned>(selected->speedKt));
@@ -1542,12 +1566,13 @@ void drawAircraftDetailPage() {
     if (selected->airline[0] != '\0' || selected->operatorName[0] != '\0') {
       snprintf(airline, sizeof(airline), "%s", selected->airline[0] ? selected->airline : selected->operatorName);
     } else {
-      snprintf(airline, sizeof(airline), "LOADING...");
+      const char* label=micro_radar::routeLookupLabel(selected->routeLookupState,selected->routeLookupChangedMs,millis(),displayState().wifiConnected,selected->routeCallsignValid);
+      snprintf(airline,sizeof(airline),"%s",selected->routeLookupState==micro_radar::RouteLookupState::Ready ? "NOT REPORTED" : label);
     }
     if (selected->routeOrigin[0] != '\0' || selected->routeDestination[0] != '\0') {
       snprintf(route, sizeof(route), "%s > %s", selected->routeOrigin[0] ? selected->routeOrigin : "?", selected->routeDestination[0] ? selected->routeDestination : "?");
     } else {
-      snprintf(route, sizeof(route), "LOADING...");
+      snprintf(route,sizeof(route),"%s",micro_radar::routeLookupLabel(selected->routeLookupState,selected->routeLookupChangedMs,millis(),displayState().wifiConnected,selected->routeCallsignValid));
     }
     snprintf(identity, sizeof(identity), "%s", selected->registration[0] ? selected->registration : selected->icao);
 
@@ -1604,27 +1629,35 @@ void drawSetupPage() {
     snprintf(connection, sizeof(connection), "MODE CONFIGURATION");
   }
   drawCenteredText(90, connection, muted, 1);
-  drawCenteredText(120, "CONNECT PHONE TO", text, 1);
-  drawCenteredText(144, "DesktopAirspace-Setup", accent, 2);
-  drawCenteredText(175, displayState().setupApReady ? "NO PASSWORD / NO INTERNET IS NORMAL" : "HOTSPOT FAILED - TAP START BELOW", muted, 1);
-  drawCenteredText(204, "OPEN IN YOUR BROWSER", text, 1);
+  drawCenteredText(120, displayState().setupActive ? "CONNECT PHONE TO" : "SETUP HOTSPOT IS OFF", text, 1);
+  drawCenteredText(144, displayState().setupActive ? "DesktopAirspace-Setup" : "ACTIVATE ON THIS SCREEN", accent, 2);
+  char hotspotStatus[64] = {};
+  if (displayState().setupApReady) {
+    snprintf(hotspotStatus, sizeof(hotspotStatus), "CLOSES IN %u:%02u / NO PASSWORD", displayState().setupSecondsRemaining / 60, displayState().setupSecondsRemaining % 60);
+  } else {
+    snprintf(hotspotStatus, sizeof(hotspotStatus), "%s", displayState().setupActive ? "HOTSPOT FAILED - RETRYING" : "TAP START FOR A 5-MINUTE SESSION");
+  }
+  drawCenteredText(175, hotspotStatus, muted, 1);
+  drawCenteredText(204, displayState().setupApReady ? "OPEN IN YOUR BROWSER" : "HOTSPOT CLOSES WHEN WI-FI CONNECTS", text, 1);
   char url[32] = {};
   snprintf(url, sizeof(url), "http://%s", displayState().setupIp);
-  drawCenteredText(226, displayState().setupApReady ? url : "HOTSPOT UNAVAILABLE", accent, 2);
+  drawCenteredText(226, displayState().setupApReady ? url : "HOTSPOT OFF", accent, 2);
   if (displayState().wifiConnected) {
     snprintf(url, sizeof(url), "ON YOUR WI-FI: %s", displayState().stationIp);
     drawCenteredText(263, url, muted, 1);
   } else {
-    drawCenteredText(263, "SETUP TAB: SAVE NEW WI-FI", muted, 1);
+    drawCenteredText(263, displayState().setupApReady ? "SETUP TAB: SAVE NEW WI-FI" : "START HOTSPOT TO CONFIGURE WI-FI", muted, 1);
   }
   drawCenteredText(279, "POWERED BY GEOAPIFY / (C) OPENMAPTILES", muted, 1);
   drawCenteredText(291, "(C) OPENSTREETMAP CONTRIBUTORS", muted, 1);
   fillRoundRectAlpha(100, 302, 280, 48, 12, rgb565(16, 68, 59), 255);
-  drawCenteredText(319, "START SETUP WI-FI", text, 2);
+  drawCenteredText(319, displayState().setupActive ? "STOP SETUP WI-FI" : "START SETUP WI-FI", text, 2);
   fillRoundRectAlpha(100, 360, 280, 48, 12, rgb565(23, 43, 51), 255);
   drawCenteredText(377, displayState().savedWifiAvailable ? "RETRY SAVED WI-FI" : "NO SAVED WI-FI", muted, 2);
   drawCenteredText(430, "BACK", accent, 2);
 }
+
+#include "WeatherPage.inc"
 
 void drawAircraftLayer(uint16_t first, uint16_t last) {
   const bool light = displayState().lightTheme;
@@ -1787,6 +1820,7 @@ void drawFrame() {
   if (displayState().setupOpen) {
     uint32_t h = 2166136261UL;
     h = hashBytes(h, &displayState().setupActive, sizeof(displayState().setupActive));
+    h = hashBytes(h, &displayState().setupSecondsRemaining, sizeof(displayState().setupSecondsRemaining));
     h = hashBytes(h, &displayState().setupApReady, sizeof(displayState().setupApReady));
     h = hashBytes(h, &displayState().savedWifiAvailable, sizeof(displayState().savedWifiAvailable));
     h = hashBytes(h, &displayState().wifiConnected, sizeof(displayState().wifiConnected));
@@ -1806,6 +1840,7 @@ void drawFrame() {
       setup_cache_valid = true;
     }
     detail_cache_valid = false;
+    weather_cache_valid = false;
     scene_cache_valid = false;
     scene_build_active = false;
     previous_dynamic_rect_valid = false;
@@ -1813,6 +1848,34 @@ void drawFrame() {
   }
   if (setup_cache_valid) {
     setup_cache_valid = false;
+    static_cache_valid = false;
+  }
+  if (displayState().weatherOpen) {
+    uint32_t h = hashBytes(2166136261UL, &displayState().weather, sizeof(displayState().weather));
+    h = hashBytes(h, displayState().weatherTimeZone, sizeof(displayState().weatherTimeZone));
+    h = hashBytes(h, &displayState().weatherLocalTime, sizeof(displayState().weatherLocalTime));
+    h = hashBytes(h, &displayState().weatherView, sizeof(displayState().weatherView));
+    h = hashBytes(h, &displayState().weatherPage, sizeof(displayState().weatherPage));
+    h = hashBytes(h, &displayState().displayRotation, sizeof(displayState().displayRotation));
+    h = hashBytes(h, &displayState().brightness, sizeof(displayState().brightness));
+    h = hashBytes(h, &displayState().wifiConnected, sizeof(displayState().wifiConnected));
+    const uint32_t minute = micro_radar::weather::currentEpoch(displayState().weather, millis()) / 60;
+    h = hashBytes(h, &minute, sizeof(minute));
+    const uint8_t brightness = max<uint8_t>(80, displayState().brightness);
+    applyBacklightBrightness(brightness);
+    if (!weather_cache_valid || weather_cache_hash != h) {
+      drawWeatherPage();
+      setOutputBrightness(brightness);
+      flushFullFrame();
+      weather_cache_hash = h;
+      weather_cache_valid = true;
+    }
+    detail_cache_valid = false;
+    scene_cache_valid = scene_build_active = previous_dynamic_rect_valid = false;
+    return;
+  }
+  if (weather_cache_valid) {
+    weather_cache_valid = false;
     static_cache_valid = false;
   }
   if (displayState().detailOpen) {
@@ -1881,6 +1944,11 @@ void drawFrame() {
     scene_cache_valid = false;
     scene_build_active = false;
     ++static_cache_misses;
+    const uint16_t sourceRange=displayState().rasterRangeNm ? displayState().rasterRangeNm : displayState().rangeNm;
+    for (int x=0;x<kWidth;++x)
+      raster_source_x[x]=micro_radar::map_raster::scaledCoordinate(x,displayState().rangeNm,sourceRange);
+    for (int y=0;y<kHeight;++y)
+      raster_source_y[y]=micro_radar::map_raster::scaledCoordinate(y,displayState().rangeNm,sourceRange);
     for (int y = 0; y < kHeight; ++y) {
       for (int x = 0; x < kWidth; ++x) {
         int dx = x - 240;
@@ -1889,7 +1957,8 @@ void drawFrame() {
         if (d2 <= kScopeRadius * kScopeRadius) {
           uint16_t base = bg;
           if (displayState().mapEnabled && displayState().rasterBackgroundReady && displayState().rasterBackground) {
-            base = displayState().rasterBackground[y * kWidth + x];
+            const int sx=raster_source_x[x], sy=raster_source_y[y];
+            if (sx>=0 && sy>=0) base = displayState().rasterBackground[sy*kWidth+sx];
             const uint8_t mapBrightness = displayState().mapBrightness > 100 ? 100 : displayState().mapBrightness;
             if (mapBrightness < 100) base = blend565(base, rgb565(0, 0, 0), 255 - static_cast<uint8_t>((mapBrightness * 255) / 100));
           }

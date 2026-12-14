@@ -343,12 +343,27 @@ void mergeEastMedSeedAirports(std::vector<MapPoint>* points) {
 }  // namespace
 
 bool MapPackageManager::begin() {
+  rasterMutex_=xSemaphoreCreateMutex();
+  rasterFetchMutex_=xSemaphoreCreateMutex();
   active_ = loadActivePackage();
   rasterActive_ = false;
   status_ = active_ ? "active dynamic package" : "radar-only: no active package";
   Serial.printf("Map begin: active=%d center=%.6f,%.6f range=%u schema=%u\n", active_, activeCenterLat_,
                 activeCenterLon_, activeRadiusNm_, kDynamicMapSchemaVersion);
   return true;
+}
+
+void MapPackageManager::lockRaster() const { if (rasterMutex_) xSemaphoreTake(rasterMutex_,portMAX_DELAY); }
+void MapPackageManager::unlockRaster() const { if (rasterMutex_) xSemaphoreGive(rasterMutex_); }
+MapRasterView MapPackageManager::rasterForLocation(double lat,double lon,MapStyle style) const {
+  MapRasterView result;
+  if (rasterBackground_ && rasterRangeNm_ && style==rasterStyle_ &&
+      fabs(lat-rasterCenterLat_)<0.000001 && fabs(lon-rasterCenterLon_)<0.000001) {
+    result.pixels=rasterBackground_;
+    result.hash=rasterHash_;
+    result.rangeNm=rasterRangeNm_;
+  }
+  return result;
 }
 
 bool MapPackageManager::hasActivePackage() const { return active_; }
@@ -420,6 +435,11 @@ bool MapPackageManager::retryDownloadForLocation(double centerLat, double center
 }
 
 bool MapPackageManager::fetchStaticRasterMap(double centerLat, double centerLon, uint16_t radiusNm, const String& geoapifyApiKey, MapStyle style) {
+  struct FetchGuard {
+    SemaphoreHandle_t mutex;
+    explicit FetchGuard(SemaphoreHandle_t value) : mutex(value) { if (mutex) xSemaphoreTake(mutex,portMAX_DELAY); }
+    ~FetchGuard() { if (mutex) xSemaphoreGive(mutex); }
+  } fetchGuard(rasterFetchMutex_);
   const double zoom = map_raster::zoomForRange(centerLat, radiusNm);
   const char* styleParam = geoapifyStyleParam(style);
   String url = "https://maps.geoapify.com/v1/staticmap?style=" + String(styleParam);
@@ -442,6 +462,8 @@ bool MapPackageManager::fetchStaticRasterMap(double centerLat, double centerLon,
     return false;
   }
   client->setInsecure();
+  client->setHandshakeTimeout(5);
+  http->setConnectTimeout(2500);
   http->setTimeout(14000);
   http->setReuse(false);
   http->setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
@@ -483,7 +505,8 @@ bool MapPackageManager::fetchStaticRasterMap(double centerLat, double centerLon,
     if (payload) free(payload);
     return false;
   }
-  uint16_t* decoded = rasterBackground_;
+  // Decode into a separate image so the published map stays immutable.
+  uint16_t* decoded = rasterBackBuffer_;
   if (!decoded) {
     decoded = static_cast<uint16_t*>(heap_caps_malloc(kStaticMapWidth * kStaticMapHeight * sizeof(uint16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
     if (!decoded) decoded = static_cast<uint16_t*>(heap_caps_malloc(kStaticMapWidth * kStaticMapHeight * sizeof(uint16_t), MALLOC_CAP_8BIT));
@@ -516,14 +539,14 @@ bool MapPackageManager::fetchStaticRasterMap(double centerLat, double centerLon,
     status_ = "static map failed: png decode " + String(decodeErr);
     Serial.println(status_);
     if (rgb) free(rgb);
-    if (!rasterBackground_) free(decoded);
+    if (decoded!=rasterBackBuffer_) free(decoded);
     return false;
   }
   if (width != map_raster::kSourceSize || height != map_raster::kSourceSize) {
     status_ = "static map failed: png size " + String(width) + "x" + String(height);
     Serial.println(status_);
     free(rgb);
-    if (!rasterBackground_) free(decoded);
+    if (decoded!=rasterBackBuffer_) free(decoded);
     return false;
   }
   for (size_t i = 0; i < static_cast<size_t>(kStaticMapWidth) * kStaticMapHeight; ++i) {
@@ -534,14 +557,22 @@ bool MapPackageManager::fetchStaticRasterMap(double centerLat, double centerLon,
     decoded[i] = static_cast<uint16_t>(((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3));
   }
   free(rgb);
-  rasterBackground_ = decoded;
-  rasterHash_ = fnv1a(rasterBackground_, kStaticMapWidth * kStaticMapHeight);
+  const uint32_t decodedHash=fnv1a(decoded,kStaticMapWidth*kStaticMapHeight);
+  lockRaster();
+  rasterBackBuffer_=rasterBackground_;
+  rasterBackground_=decoded;
+  rasterHash_=decodedHash;
+  rasterCenterLat_=centerLat;
+  rasterCenterLon_=centerLon;
+  rasterRangeNm_=radiusNm;
+  rasterStyle_=style;
   rasterActive_ = true;
   active_ = true;
   activeCenterLat_ = centerLat;
   activeCenterLon_ = centerLon;
   activeRadiusNm_ = radiusNm;
   activeStyle_ = style;
+  unlockRaster();
   fetchGeoapifyAirports(centerLat, centerLon, radiusNm, geoapifyApiKey);
   packageId_ = "geoapify-static";
   version_ = "1";
@@ -572,6 +603,8 @@ void MapPackageManager::fetchGeoapifyAirports(double centerLat, double centerLon
     return;
   }
   client->setInsecure();
+  client->setHandshakeTimeout(5);
+  http->setConnectTimeout(2500);
   http->setTimeout(7000);
   http->setReuse(false);
   http->setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
