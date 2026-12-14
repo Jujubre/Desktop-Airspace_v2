@@ -51,7 +51,7 @@ void RadarEngine::configure(const AppConfig& config) {
                     return ac.distanceNm > config_.rangeNm || (!config_.showGroundAircraft && ac.onGround.available() && ac.onGround.value);
                   }),
                   aircraft_.end());
-  updateProjection();
+  updateProjection(scopeChanged);
   if (scopeChanged || !config_.trailsEnabled) clearTrailsLocked();
   unlock();
 }
@@ -95,13 +95,20 @@ void RadarEngine::ingest(std::vector<Aircraft> aircraft) {
     if (old == aircraft_.end()) continue;
     incoming.selected = old->selected;
     incoming.tracked = old->tracked;
-    if (!incoming.airlineName.available() && old->airlineName.available()) incoming.airlineName = old->airlineName;
-    if (!incoming.routeOrigin.available() && old->routeOrigin.available()) incoming.routeOrigin = old->routeOrigin;
-    if (!incoming.routeDestination.available() && old->routeDestination.available()) incoming.routeDestination = old->routeDestination;
+    const bool sameFlight=incoming.callsign.available() && old->callsign.available() &&
+      sameRouteCallsign(incoming.callsign.value.c_str(),old->callsign.value.c_str());
+    if (sameFlight) {
+      if (!incoming.airlineName.available() && old->airlineName.available()) incoming.airlineName=old->airlineName;
+      if (!incoming.routeOrigin.available() && old->routeOrigin.available()) incoming.routeOrigin=old->routeOrigin;
+      if (!incoming.routeDestination.available() && old->routeDestination.available()) incoming.routeDestination=old->routeDestination;
+      incoming.routeLookupState=old->routeLookupState;
+      incoming.routeLookupChangedMs=old->routeLookupChangedMs;
+    }
     if (!incoming.operatorName.available() && old->operatorName.available()) incoming.operatorName = old->operatorName;
     if (!incoming.modelName.available() && old->modelName.available()) incoming.modelName = old->modelName;
     if (!incoming.typeCode.available() && old->typeCode.available()) incoming.typeCode = old->typeCode;
     if (!incoming.registration.available() && old->registration.available()) incoming.registration = old->registration;
+    incoming.renderPositionValid = old->renderPositionValid;
     incoming.renderX = old->renderX;
     incoming.renderY = old->renderY;
     incoming.interpolationStartX = old->renderX;
@@ -150,7 +157,7 @@ void RadarEngine::ingest(std::vector<Aircraft> aircraft) {
   const size_t cap = config_.rangeNm >= 320 ? 180 : 260;
   if (aircraft.size() > cap) aircraft.resize(cap);
   aircraft_ = std::move(aircraft);
-  updateProjection();
+  updateProjection(false);
   unlock();
 }
 
@@ -163,11 +170,23 @@ std::vector<Aircraft> RadarEngine::snapshotVisibleAircraft() const {
   return snapshot;
 }
 
-void RadarEngine::snapshotVisibleAircraft(std::vector<Aircraft>* out) const {
+void RadarEngine::snapshotVisibleAircraft(std::vector<Aircraft>* out, size_t maximum) const {
   if (!out) return;
   lock();
-  out->assign(aircraft_.begin(), aircraft_.end());
+  out->assign(aircraft_.begin(), aircraft_.begin() + std::min(maximum, aircraft_.size()));
   unlock();
+}
+
+bool RadarEngine::snapshotSelectedAircraft(Aircraft* out) const {
+  if (!out) return false;
+  lock();
+  for (const auto& aircraft:aircraft_) if (aircraft.selected) {
+    *out=aircraft;
+    unlock();
+    return true;
+  }
+  unlock();
+  return false;
 }
 
 bool RadarEngine::mergeEnrichment(const Aircraft& enrichment) {
@@ -177,17 +196,17 @@ bool RadarEngine::mergeEnrichment(const Aircraft& enrichment) {
     const bool sameIcao = !enrichment.icao24.isEmpty() && ac.icao24 == enrichment.icao24;
     const bool sameCallsign = enrichment.callsign.available() && ac.callsign.available() && ac.callsign.value == enrichment.callsign.value;
     if (!sameIcao && !sameCallsign) continue;
-    if (enrichment.airlineName.available()) {
-      ac.airlineName = enrichment.airlineName;
-      updated = true;
-    }
-    if (enrichment.routeOrigin.available()) {
-      ac.routeOrigin = enrichment.routeOrigin;
-      updated = true;
-    }
-    if (enrichment.routeDestination.available()) {
-      ac.routeDestination = enrichment.routeDestination;
-      updated = true;
+    const bool sameFlight=enrichment.callsign.available() && ac.callsign.available() &&
+      sameRouteCallsign(enrichment.callsign.value.c_str(),ac.callsign.value.c_str());
+    if (sameFlight) {
+      if (enrichment.airlineName.available()) { ac.airlineName=enrichment.airlineName; updated=true; }
+      if (enrichment.routeOrigin.available()) { ac.routeOrigin=enrichment.routeOrigin; updated=true; }
+      if (enrichment.routeDestination.available()) { ac.routeDestination=enrichment.routeDestination; updated=true; }
+      if (enrichment.routeLookupState!=RouteLookupState::Unknown) {
+        ac.routeLookupState=enrichment.routeLookupState;
+        ac.routeLookupChangedMs=enrichment.routeLookupChangedMs;
+        updated=true;
+      }
     }
     if (enrichment.modelName.available()) {
       ac.modelName = enrichment.modelName;
@@ -286,14 +305,17 @@ bool RadarEngine::mapEnabled() const {
   return enabled;
 }
 
-void RadarEngine::updateProjection() {
+void RadarEngine::updateProjection(bool resetMotion) {
   geo::Location origin {config_.homeLat, config_.homeLon};
   for (Aircraft& ac : aircraft_) {
     if (!ac.latitude.available() || !ac.longitude.available()) continue;
     const auto point = geo::projectAzimuthalEquidistant(origin, {ac.latitude.value, ac.longitude.value}, config_.rangeNm, kProjectionRadiusPx);
     ac.targetX = point.x;
     ac.targetY = point.y;
-    if (ac.interpolationDurationMs == 0) {
+    if (resetMotion || !ac.renderPositionValid) {
+      ac.renderPositionValid = true;
+      ac.interpolationStartMs = millis();
+      ac.interpolationDurationMs = 0;
       ac.renderX = point.x;
       ac.renderY = point.y;
       ac.interpolationStartX = point.x;
@@ -307,57 +329,71 @@ void RadarEngine::clearTrailsLocked() {
     ac.trailCount = 0;
     ac.trailX.fill(0);
     ac.trailY.fill(0);
-    ac.renderX = ac.targetX;
-    ac.renderY = ac.targetY;
-    ac.interpolationStartX = ac.targetX;
-    ac.interpolationStartY = ac.targetY;
-    ac.interpolationDurationMs = 0;
   }
 }
 
-void RadarEngine::animate(uint32_t nowMs) {
+void RadarEngine::animate(uint32_t nowMs, size_t maximum) {
   lock();
+  size_t index = 0;
   for (Aircraft& ac : aircraft_) {
+    if (index++ >= maximum) break;
+    // The UI timestamp can predate an ingest on the other core. Treat it as
+    // zero elapsed time, not an unsigned wrap that completes interpolation.
+    const int32_t signedElapsed = static_cast<int32_t>(nowMs - ac.interpolationStartMs);
+    if (signedElapsed <= 0) continue;
+    const uint32_t elapsed = static_cast<uint32_t>(signedElapsed);
+    const bool moving = ac.groundSpeedKt.available() && ac.groundSpeedKt.value > 5.0 &&
+                        (ac.trackDeg.available() || ac.headingDeg.available()) &&
+                        (!ac.onGround.available() || !ac.onGround.value) && !ac.stale;
+    double vx = 0, vy = 0;
+    if (moving) {
+      const double heading = ac.trackDeg.available() ? ac.trackDeg.value : ac.headingDeg.value;
+      const double speed = ac.groundSpeedKt.value * kProjectionRadiusPx /
+                           (3600000.0 * max<uint16_t>(1, config_.rangeNm));
+      vx = sin(heading * kDegToRad) * speed;
+      vy = -cos(heading * kDegToRad) * speed;
+    }
     if (ac.interpolationDurationMs == 0) {
-      const bool canDeadReckon = ac.groundSpeedKt.available() && ac.groundSpeedKt.value > 5.0 &&
-                                (ac.trackDeg.available() || ac.headingDeg.available()) &&
-                                (!ac.onGround.available() || !ac.onGround.value) && !ac.stale;
-      if (!canDeadReckon) continue;
-      const uint32_t baseMs = ac.interpolationStartMs == 0 ? nowMs : ac.interpolationStartMs;
-      const uint32_t elapsed = nowMs > baseMs ? nowMs - baseMs : 0;
-      if (elapsed == 0 || elapsed > kDeadReckonMaxMs) continue;
-      const double headingDeg = ac.trackDeg.available() ? ac.trackDeg.value : ac.headingDeg.value;
-      const double distanceNm = ac.groundSpeedKt.value * (static_cast<double>(elapsed) / 3600000.0);
-      const double pixelsPerNm = static_cast<double>(kProjectionRadiusPx) / static_cast<double>(max<uint16_t>(1, config_.rangeNm));
-      const double distancePx = distanceNm * pixelsPerNm;
-      const double rad = headingDeg * kDegToRad;
-      ac.renderX = ac.targetX + sin(rad) * distancePx;
-      ac.renderY = ac.targetY - cos(rad) * distancePx;
+      if (!moving || elapsed > kDeadReckonMaxMs) continue;
+      ac.renderX = ac.interpolationStartX + vx * elapsed;
+      ac.renderY = ac.interpolationStartY + vy * elapsed;
       continue;
     }
-    const uint32_t elapsed = nowMs - ac.interpolationStartMs;
-    if (elapsed >= ac.interpolationDurationMs) {
-      ac.renderX = ac.targetX;
-      ac.renderY = ac.targetY;
-      ac.interpolationStartX = ac.targetX;
-      ac.interpolationStartY = ac.targetY;
-      ac.interpolationStartMs = ac.interpolationStartMs + ac.interpolationDurationMs;
-      ac.interpolationDurationMs = 0;
-      continue;
-    }
-    const double t = static_cast<double>(elapsed) / static_cast<double>(ac.interpolationDurationMs);
+
+    const uint32_t duration = ac.interpolationDurationMs;
+    const double t = std::min(1.0, static_cast<double>(elapsed) / duration);
     const double eased = t * t * (3.0 - 2.0 * t);
-    ac.renderX = ac.interpolationStartX + (ac.targetX - ac.interpolationStartX) * eased;
-    ac.renderY = ac.interpolationStartY + (ac.targetY - ac.interpolationStartY) * eased;
+    // Correct the measurement while its target continues moving. Interpolating
+    // towards a stationary old fix makes an extrapolated aircraft fly backwards.
+    double correctionX = ac.targetX - ac.interpolationStartX;
+    double correctionY = ac.targetY - ac.interpolationStartY;
+    const double speedSquared = vx * vx + vy * vy;
+    const double alongTrack = correctionX * vx + correctionY * vy;
+    if (speedSquared > 0 && alongTrack < 0) {
+      // A delayed/cached fix may correct sideways, but must not rewind motion
+      // along the reported heading. A real turn uses the new reported heading.
+      correctionX -= vx * alongTrack / speedSquared;
+      correctionY -= vy * alongTrack / speedSquared;
+    }
+    const uint32_t motionElapsed = std::min(elapsed, duration + kDeadReckonMaxMs);
+    ac.renderX = ac.interpolationStartX + correctionX * eased + vx * motionElapsed;
+    ac.renderY = ac.interpolationStartY + correctionY * eased + vy * motionElapsed;
+    if (elapsed >= duration) {
+      // Continue from this exact moving endpoint, including a skipped frame.
+      ac.interpolationStartX = ac.renderX;
+      ac.interpolationStartY = ac.renderY;
+      ac.interpolationStartMs = nowMs;
+      ac.interpolationDurationMs = 0;
+    }
   }
   unlock();
 }
 
-bool RadarEngine::selectNearestDisplayPoint(int16_t x, int16_t y) {
+bool RadarEngine::selectNearestDisplayPoint(int16_t x, int16_t y, size_t maximum) {
   lock();
   int bestIndex = -1;
   int32_t bestScore = 36 * 36;
-  for (size_t i = 0; i < aircraft_.size(); ++i) {
+  for (size_t i = 0; i < std::min(maximum,aircraft_.size()); ++i) {
     const int16_t ax = static_cast<int16_t>(aircraft_[i].renderX);
     const int16_t ay = static_cast<int16_t>(aircraft_[i].renderY);
     const int32_t dx = ax - x;

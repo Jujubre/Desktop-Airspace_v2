@@ -193,12 +193,12 @@ bool ProviderManager::fetch(geo::Location origin, uint16_t rangeNm, std::vector<
   std::vector<Aircraft> adsbFi;
   bool adsbFiOk = false;
   ProviderStatus adsbFiStatus;
-  if (fallbackTlsHeadroomOk()) {
+  if (fallbackTlsHeadroomOk() && !interactivePending()) {
     adsbFiOk = adsbFi_.fetchAircraft(origin, rangeNm, &adsbFi);
     adsbFiStatus = adsbFi_.getProviderStatus();
     if (adsbFiOk) mergeAircraft(out, adsbFi);
   } else {
-    adsbFiStatus.message = "skip low heap";
+    adsbFiStatus.message = interactivePending() ? "skip interactive route" : "skip low heap";
   }
 
   bool openSkyOk = false;
@@ -208,7 +208,7 @@ bool ProviderManager::fetch(geo::Location origin, uint16_t rangeNm, std::vector<
   std::vector<Aircraft> openSky;
   const bool openSkyCacheCurrent = !openSkyCache_.empty() && cacheCurrent(openSkyCacheMs_, openSkyCacheLat_, openSkyCacheLon_, openSkyCacheRangeNm_, origin, rangeNm, kOpenSkyCacheMs);
   const bool openSkyAttemptDue = openSkyLastAttemptMs_ == 0 || millis() - openSkyLastAttemptMs_ >= kOpenSkyCacheMs;
-  const bool shouldTryOpenSky = (out->empty() || (!primaryOk && !adsbFiOk) || openSkyAttemptDue) && openSkyAttemptDue && fallbackTlsHeadroomOk();
+  const bool shouldTryOpenSky = (out->empty() || (!primaryOk && !adsbFiOk) || openSkyAttemptDue) && openSkyAttemptDue && fallbackTlsHeadroomOk() && !interactivePending();
   if (openSkyCacheCurrent) {
     openSky = openSkyCache_;
     openSkyOk = true;
@@ -227,7 +227,7 @@ bool ProviderManager::fetch(geo::Location origin, uint16_t rangeNm, std::vector<
       openSkyCacheRangeNm_ = rangeNm;
     }
   } else {
-    openSkyStatus.message = openSkyAttemptDue && !fallbackTlsHeadroomOk() ? "skip low heap" : "skip not due or not needed";
+    openSkyStatus.message = interactivePending() ? "skip interactive route" : openSkyAttemptDue && !fallbackTlsHeadroomOk() ? "skip low heap" : "skip not due or not needed";
   }
   if (openSkyOk) mergeAircraft(out, openSky);
 
@@ -238,7 +238,7 @@ bool ProviderManager::fetch(geo::Location origin, uint16_t rangeNm, std::vector<
     secondaryStatus.lastError = ProviderError::None;
     secondaryStatus.message = "cached " + String(airplanesCache_.size());
     mergeAircraft(out, airplanesCache_);
-  } else if (((!localOk && !primaryOk && !adsbFiOk && !openSkyOk) || out->empty()) && fallbackTlsHeadroomOk() &&
+  } else if (((!localOk && !primaryOk && !adsbFiOk && !openSkyOk) || out->empty()) && fallbackTlsHeadroomOk() && !interactivePending() &&
              (airplanesLastAttemptMs_ == 0 || millis() - airplanesLastAttemptMs_ >= kAirplanesCacheMs)) {
     std::vector<Aircraft> secondary;
     airplanesLastAttemptMs_ = millis();

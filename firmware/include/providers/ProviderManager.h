@@ -1,6 +1,7 @@
 #pragma once
 
 #include <memory>
+#include <atomic>
 #include <vector>
 
 #include "config/Config.h"
@@ -13,11 +14,14 @@ namespace micro_radar {
 class ProviderManager {
  public:
   bool begin();
+  void setInteractivePending(const std::atomic<bool>* pending) { interactivePending_=pending; }
   void configure(ProviderMode mode, const String& localReceiverUrl = "");
   bool fetch(geo::Location origin, uint16_t rangeNm, std::vector<Aircraft>* out);
   ProviderStatus status() const;
 
  private:
+  bool interactivePending() const { return interactivePending_ && interactivePending_->load(std::memory_order_relaxed); }
+  const std::atomic<bool>* interactivePending_ {nullptr};
   ProviderMode mode_ {ProviderMode::Automatic};
   AdsbExchangeJsonProvider adsbLol_ {"http://api.adsb.lol/v2", "ADSB.lol ODbL 1.0", 5, ProviderId::AdsbLol};
   AdsbExchangeJsonProvider adsbFi_ {"https://opendata.adsb.fi/api/v3", "ADSB.fi open data", 1, ProviderId::AdsbFi};

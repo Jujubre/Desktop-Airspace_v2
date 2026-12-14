@@ -48,7 +48,9 @@ String OpenSkyProvider::makeBoundsUrl(geo::Location origin, uint16_t radiusNm) c
 bool OpenSkyProvider::fetchAircraft(geo::Location origin, uint16_t radiusNm, std::vector<Aircraft>* out) {
   WiFiClientSecure client;
   client.setInsecure();
+    client.setHandshakeTimeout(5);
   HTTPClient http;
+  http.setConnectTimeout(2500);
   http.setTimeout(4500);
   http.setReuse(false);
   http.useHTTP10(true);

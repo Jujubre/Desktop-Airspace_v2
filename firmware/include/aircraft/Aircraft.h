@@ -3,6 +3,7 @@
 #include <Arduino.h>
 #include <stdint.h>
 #include <array>
+#include "aircraft/RouteLookup.h"
 
 namespace micro_radar {
 
@@ -57,8 +58,11 @@ struct Aircraft {
   OptionalField<uint64_t> lastReceivedMs;
   OptionalField<String> routeOrigin;
   OptionalField<String> routeDestination;
+  RouteLookupState routeLookupState {RouteLookupState::Unknown};
+  uint32_t routeLookupChangedMs {0};
   FieldState routeProvenance {FieldState::Unavailable};
 
+  bool renderPositionValid {false};
   double renderX {0};
   double renderY {0};
   double interpolationStartX {0};

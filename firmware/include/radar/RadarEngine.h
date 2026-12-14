@@ -18,9 +18,10 @@ class RadarEngine {
   void ingest(std::vector<Aircraft> aircraft);
   const std::vector<Aircraft>& visibleAircraft() const;
   std::vector<Aircraft> snapshotVisibleAircraft() const;
-  void snapshotVisibleAircraft(std::vector<Aircraft>* out) const;
+  void snapshotVisibleAircraft(std::vector<Aircraft>* out, size_t maximum = static_cast<size_t>(-1)) const;
   bool mergeEnrichment(const Aircraft& enrichment);
   size_t visibleAircraftCount() const;
+  bool snapshotSelectedAircraft(Aircraft* out) const;
   AppConfig snapshotConfig() const;
   uint16_t nextRange();
   uint16_t previousRange();
@@ -29,11 +30,11 @@ class RadarEngine {
   bool toggleMap();
   void setMapEnabled(bool enabled);
   bool mapEnabled() const;
-  bool selectNearestDisplayPoint(int16_t x, int16_t y);
+  bool selectNearestDisplayPoint(int16_t x, int16_t y, size_t maximum = static_cast<size_t>(-1));
   void clearSelection();
   void toggleTrackSelected();
-  void animate(uint32_t nowMs);
-  void updateProjection();
+  void animate(uint32_t nowMs, size_t maximum = static_cast<size_t>(-1));
+  void updateProjection(bool resetMotion = true);
 
  private:
   void lock() const;

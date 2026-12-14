@@ -1,4 +1,5 @@
 #include "web/WebServerApp.h"
+#include "web/ConfigSecrets.h"
 
 #include <ArduinoJson.h>
 #include <LittleFS.h>
@@ -300,7 +301,10 @@ const char kEmbeddedPanel[] PROGMEM = R"HTML(
       <section><h2>Map</h2><div class="stack">
         <div class="row"><label>Map Style</label><select id="mapStyle" name="mapStyle"><option value="dark_matter">Dark Matter</option><option value="osm_bright_grey">Light Grey</option><option value="osm_bright">OSM Bright</option><option value="positron">Positron</option></select></div>
         <div class="row"><label>Map Brightness</label><input id="mapBrightness" name="mapBrightness" type="range" min="0" max="100"></div>
-        <div class="row"><label>Geoapify API Key</label><input id="geoapifyApiKey" name="geoapifyApiKey" autocomplete="off" placeholder="required for online static maps"></div>
+        <div class="row"><label>Geoapify API Key</label><input id="geoapifyApiKey" name="geoapifyApiKey" type="password" autocomplete="new-password" data-nosave="1" placeholder="Enter a key to configure maps"></div>
+        <label class="toggle"><input type="checkbox" id="clearGeoapifyApiKey" name="clearGeoapifyApiKey" value="1" data-nosave="1"> Remove saved Geoapify key</label>
+        <button type="button" class="secondary" onclick="saveMapKey()">Save API key</button>
+        <p class="hint">Leave the key blank to keep the saved value. Preference exports exclude Wi-Fi passwords, API keys and admin credentials.</p>
         <p class="hint">Map style changes download a new static map image for the radar background.</p>
       </div></section>
       <section><h2>Display</h2><div class="stack">
@@ -324,7 +328,7 @@ const char kEmbeddedPanel[] PROGMEM = R"HTML(
         <div class="row"><label>Provider</label><select id="providerMode" name="providerMode"><option value="auto">Automatic</option><option value="adsb_lol">ADSB.lol</option><option value="adsb_fi">ADSB.fi</option><option value="airplanes_live">Airplanes.live</option><option value="opensky">OpenSky</option></select></div>
         <div class="row"><label>Range</label><input id="rangeNm" name="rangeNm" type="number" min="5" max="320" step="5"></div>
         <div class="row"><label>Aircraft Labels</label><select id="aircraftLabelMode" name="aircraftLabelMode"><option value="basic">Callsign + altitude/speed</option><option value="callsign">Callsign only</option><option value="full">Full labels</option><option value="off">Off</option></select></div>
-        <div class="row"><label>Highlight Aircraft Callsign</label><input id="highlightCallsign" name="highlightCallsign" type="text" maxlength="10" placeholder="e.g. ELY001" autocomplete="off" spellcheck="false"></div>
+        <div class="row"><label>Highlight aircraft (callsign / ICAO / registration)</label><input id="highlightCallsign" name="highlightCallsign" type="text" maxlength="10" placeholder="e.g. ACA123 or C-FABC" autocomplete="off" spellcheck="false"></div>
       </div></section>
       <section><h2>Sizing</h2><div class="stack">
         <div class="row"><label>Aircraft Icon Size</label><input id="aircraftIconScale" name="aircraftIconScale" type="range" min="70" max="160"></div>
@@ -364,7 +368,7 @@ const char kEmbeddedPanel[] PROGMEM = R"HTML(
         <div class="row"><label>Available Networks</label><select id="ssidSelect" data-nosave="1" onchange="selectWifiNetwork()"><option value="">Scan to choose a network</option></select></div>
         <div><button type="button" class="secondary" onclick="scanWifi()">Refresh Networks</button></div>
         <div class="row"><label>Wi-Fi SSID</label><input id="ssid" name="ssid" autocomplete="off" placeholder="choose above or type manually"></div>
-        <div class="row"><label>Wi-Fi Password</label><input id="password" name="password" type="password" placeholder="leave blank to keep existing"></div>
+        <div class="row"><label>Wi-Fi Password</label><input id="password" name="password" type="password" placeholder="enter password; blank for open network"></div>
         <div><button type="button" onclick="saveWifi()">Save Wi-Fi</button></div>
       </div></section>
       <section><h2>Location</h2><div class="stack">
@@ -446,9 +450,9 @@ async function refresh(){
     provider.textContent=s.providerStatus??'-';
     themeStatus.textContent=s.theme??'-';
     unitsStatus.textContent=s.units??'-';
-    wifi.textContent=s.wifiConnected?'Connected to '+(s.wifiSsid||'Wi-Fi'):'Setup AP only';
+    wifi.textContent=s.wifiConnected?'Connected to '+(s.wifiSsid||'Wi-Fi'):(s.setupApActive?'Setup hotspot active':'Disconnected - open setup on radar');
     stationIp.textContent=s.stationIp||'-';
-    setupIp.textContent=s.setupIp||'192.168.4.1';
+    setupIp.textContent=s.setupIp||'Hotspot off';
     storage.textContent=(s.fsUsed??0)+' / '+(s.fsTotal??0);
     heap.textContent=s.freeHeap??'-';
     psram.textContent=s.freePsram??'-';
@@ -461,7 +465,7 @@ async function refresh(){
       lat.value=s.homeLat??lat.value;
       lon.value=s.homeLon??lon.value;
       timezone.value=s.timeZone||timezone.value||'Asia/Jerusalem';
-      geoapifyApiKey.value=s.geoapifyApiKey||'';
+      geoapifyApiKey.placeholder=s.geoapifyKeyConfigured?'Key saved - leave blank to keep it':'Enter a key to configure maps';
       mapStyle.value=s.mapStyle||'dark_matter';
       mapBrightness.value=s.mapBrightness??100;
       units.value=s.units||'nm';
@@ -583,6 +587,10 @@ async function saveConfig(event){
     return;
   }
   const body=new URLSearchParams(new FormData(cfgForm));
+  body.delete('ssid');
+  body.delete('password');
+  body.delete('geoapifyApiKey');
+  body.delete('clearGeoapifyApiKey');
   body.set('mapEnabled','1');
   try{
     const r=await fetch('/api/config',{method:'POST',body});
@@ -617,9 +625,21 @@ async function saveWifi(){
   const body=new URLSearchParams();
   body.set('partial','1');
   body.set('ssid',ssid.value||'');
-  if(password.value) body.set('password',password.value);
-  const ok=await postConfig(body,'Wi-Fi saved. Reconnect may take a moment.');
+  body.set('wifiUpdate','1');
+  body.set('password',password.value||'');
+  const ok=await postConfig(body,'Wi-Fi saved. Connecting now; setup mode returns after 30 seconds if it fails.');
   if(ok) password.value='';
+}
+async function saveMapKey(){
+  const body=new URLSearchParams();
+  body.set('partial','1');
+  body.set('geoapifyApiKey',geoapifyApiKey.value||'');
+  if(clearGeoapifyApiKey.checked) body.set('clearGeoapifyApiKey','1');
+  if(await postConfig(body,'Map key saved.')){
+    geoapifyApiKey.value='';
+    clearGeoapifyApiKey.checked=false;
+    refresh();
+  }
 }
 async function applyLocation(){
   try{
@@ -663,7 +683,7 @@ function rotateScreen(){
   saveConfig();
 }
 async function reboot(){
-  saveMsg.textContent='Rebooting... reconnect to DesktopAirspace-Setup in about 10 seconds.';
+  saveMsg.textContent='Rebooting... reconnect on your Wi-Fi. The setup hotspot stays off until opened on the radar.';
   await fetch('/api/reboot',{method:'POST'});
 }
 async function uploadFirmware(event){
@@ -721,6 +741,9 @@ cfgForm.addEventListener('change',e=>{
 });
 refresh(); setInterval(refresh,5000);
 </script>
+<p class="hint">Maps: Powered by <a href="https://www.geoapify.com/">Geoapify</a>;
+&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>;
+&copy; <a href="https://openmaptiles.org/">OpenMapTiles</a>.</p>
 </body>
 </html>
 )HTML";
@@ -731,6 +754,7 @@ void WebServerApp::begin(ConfigManager* config, RadarEngine* radar, MapPackageMa
   radar_ = radar;
   maps_ = maps;
   providers_ = providers;
+  DefaultHeaders::Instance().addHeader("Cache-Control", "no-store");
   server_.on("/api/status", HTTP_GET, [this](AsyncWebServerRequest* req) {
     JsonDocument doc;
     const auto cfg = config_->get();
@@ -756,12 +780,14 @@ void WebServerApp::begin(ConfigManager* config, RadarEngine* radar, MapPackageMa
     doc["wifiSsid"] = cfg.wifiSsid;
     doc["wifiConnected"] = WiFi.status() == WL_CONNECTED;
     doc["stationIp"] = WiFi.status() == WL_CONNECTED ? WiFi.localIP().toString() : "";
-    doc["setupIp"] = WiFi.softAPIP().toString();
+    const bool apActive = (WiFi.getMode() & WIFI_AP) != 0;
+    doc["setupApActive"] = apActive;
+    doc["setupIp"] = apActive ? WiFi.softAPIP().toString() : "";
     doc["fsTotal"] = LittleFS.totalBytes();
     doc["fsUsed"] = LittleFS.usedBytes();
     doc["providerStatus"] = status.message;
     doc["localReceiverUrl"] = cfg.localReceiverUrl;
-    doc["geoapifyApiKey"] = cfg.geoapifyApiKey;
+    doc["geoapifyKeyConfigured"] = !cfg.geoapifyApiKey.isEmpty();
     doc["mapBrightness"] = cfg.mapBrightness;
     doc["units"] = cfg.units == Units::Metric ? "metric" : "nm";
     doc["theme"] = cfg.theme == ThemeMode::Light ? "light" : cfg.theme == ThemeMode::Dark ? "dark" : "auto";
@@ -780,7 +806,6 @@ void WebServerApp::begin(ConfigManager* config, RadarEngine* radar, MapPackageMa
     doc["highlightCallsign"] = cfg.highlightCallsign;
     doc["highlightColor"] = colorToHex(cfg.highlightColor);
     doc["timeZone"] = cfg.timeZone;
-    doc["geoapifyApiKey"] = cfg.geoapifyApiKey;
     doc["trailsEnabled"] = cfg.trailsEnabled;
     doc["labelDensity"] = 10;
     doc["uiScale"] = cfg.uiScale;
@@ -909,7 +934,9 @@ void WebServerApp::begin(ConfigManager* config, RadarEngine* radar, MapPackageMa
     doc["freePsram"] = ESP.getFreePsram();
     doc["wifiConnected"] = WiFi.status() == WL_CONNECTED;
     doc["stationIp"] = WiFi.status() == WL_CONNECTED ? WiFi.localIP().toString() : "";
-    doc["setupIp"] = WiFi.softAPIP().toString();
+    const bool apActive = (WiFi.getMode() & WIFI_AP) != 0;
+    doc["setupApActive"] = apActive;
+    doc["setupIp"] = apActive ? WiFi.softAPIP().toString() : "";
     doc["rangeNm"] = radar_->rangeNm();
     doc["aircraftVisible"] = radar_->visibleAircraftCount();
     doc["providerStatus"] = providers_->status().message;
@@ -989,6 +1016,34 @@ void WebServerApp::begin(ConfigManager* config, RadarEngine* radar, MapPackageMa
     req->send(200, "application/json", "{\"ok\":true}");
   });
 
+  // Register the specific export route before the prefix-matching config route.
+  server_.on("/api/config/export", HTTP_GET, [this](AsyncWebServerRequest* req) {
+    if (!requireAuth(req, config_)) return;
+    if (!LittleFS.exists("/config.json")) {
+      req->send(404, "application/json", "{\"ok\":false,\"error\":\"configuration file not found\"}");
+      return;
+    }
+    File file = LittleFS.open("/config.json", "r");
+    if (!file) {
+      req->send(500, "application/json", "{\"ok\":false,\"error\":\"export failed\"}");
+      return;
+    }
+    JsonDocument doc;
+    const auto error = deserializeJson(doc, file);
+    file.close();
+    if (error) {
+      req->send(500, "application/json", "{\"ok\":false,\"error\":\"export failed\"}");
+      return;
+    }
+    redactConfigSecrets(doc);
+    String out;
+    serializeJsonPretty(doc, out);
+    AsyncWebServerResponse* res = req->beginResponse(200, "application/json", out);
+    res->addHeader("Content-Disposition", "attachment; filename=\"desktop-airspace-preferences.json\"");
+    res->addHeader("Cache-Control", "no-store");
+    req->send(res);
+  });
+
   server_.on("/api/config", HTTP_GET, [this](AsyncWebServerRequest* req) {
     const auto cfg = config_->get();
     JsonDocument doc;
@@ -998,7 +1053,7 @@ void WebServerApp::begin(ConfigManager* config, RadarEngine* radar, MapPackageMa
     doc["locationName"] = cfg.locationName;
     doc["timeZone"] = cfg.timeZone;
     doc["localReceiverUrl"] = cfg.localReceiverUrl;
-    doc["geoapifyApiKey"] = cfg.geoapifyApiKey;
+    doc["geoapifyKeyConfigured"] = !cfg.geoapifyApiKey.isEmpty();
     doc["rangeNm"] = cfg.rangeNm;
     doc["mapEnabled"] = cfg.mapEnabled;
     doc["airportsEnabled"] = cfg.airportsEnabled;
@@ -1072,25 +1127,6 @@ void WebServerApp::begin(ConfigManager* config, RadarEngine* radar, MapPackageMa
     String out;
     serializeJson(doc, out);
     req->send(200, "application/json", out);
-  });
-
-  server_.on("/api/config/export", HTTP_GET, [this](AsyncWebServerRequest* req) {
-    if (!requireAuth(req, config_)) return;
-    if (!LittleFS.exists("/config.json")) {
-      req->send(404, "application/json", "{\"ok\":false,\"error\":\"configuration file not found\"}");
-      return;
-    }
-    File file = LittleFS.open("/config.json", "r");
-    if (!file) {
-      req->send(500, "application/json", "{\"ok\":false,\"error\":\"export failed\"}");
-      return;
-    }
-    String out = file.readString();
-    file.close();
-    AsyncWebServerResponse* res = req->beginResponse(200, "application/json", out);
-    res->addHeader("Content-Disposition", "attachment; filename=\"desktop-airspace-preferences.json\"");
-    res->addHeader("Cache-Control", "no-store");
-    req->send(res);
   });
 
   server_.on(
@@ -1167,10 +1203,15 @@ void WebServerApp::begin(ConfigManager* config, RadarEngine* radar, MapPackageMa
   server_.on("/api/config", HTTP_POST, [this](AsyncWebServerRequest* req) {
     if (!requireAuth(req, config_)) return;
     AppConfig cfg = config_->get();
-    if (req->hasParam("ssid", true)) cfg.wifiSsid = req->getParam("ssid", true)->value();
+    if (req->hasParam("ssid", true)) {
+      const String ssid = req->getParam("ssid", true)->value();
+      if (ssid != cfg.wifiSsid) cfg.wifiPassword = "";
+      cfg.wifiSsid = ssid;
+    }
     if (req->hasParam("password", true)) {
       String password = req->getParam("password", true)->value();
-      if (!password.isEmpty()) cfg.wifiPassword = password;
+      // Only an explicit Wi-Fi save clears a password for an open network.
+      if (!password.isEmpty() || req->hasParam("wifiUpdate", true)) cfg.wifiPassword = password;
     }
     if (req->hasParam("adminPassword", true)) {
       String password = req->getParam("adminPassword", true)->value();
@@ -1195,7 +1236,8 @@ void WebServerApp::begin(ConfigManager* config, RadarEngine* radar, MapPackageMa
     if (req->hasParam("name", true)) cfg.locationName = req->getParam("name", true)->value();
     if (req->hasParam("timezone", true)) cfg.timeZone = req->getParam("timezone", true)->value();
     if (req->hasParam("localReceiverUrl", true)) cfg.localReceiverUrl = req->getParam("localReceiverUrl", true)->value();
-    if (req->hasParam("geoapifyApiKey", true)) cfg.geoapifyApiKey = req->getParam("geoapifyApiKey", true)->value();
+    const String newGeoapifyKey = req->hasParam("geoapifyApiKey", true) ? req->getParam("geoapifyApiKey", true)->value() : String();
+    updateGeoapifySecret(cfg.geoapifyApiKey, newGeoapifyKey, req->hasParam("clearGeoapifyApiKey", true));
     if (req->hasParam("mapBrightness", true)) cfg.mapBrightness = static_cast<uint8_t>(req->getParam("mapBrightness", true)->value().toInt());
     if (req->hasParam("rangeNm", true)) {
       int requestedRange = req->getParam("rangeNm", true)->value().toInt();
