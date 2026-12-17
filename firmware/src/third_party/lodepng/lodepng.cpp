@@ -30,6 +30,9 @@ Rename this file to lodepng.cpp to use it for C++, or to lodepng.c to use it for
 
 #include "lodepng.h"
 
+/* Desktop-Airspace modification: reuse noninterlaced, byte-aligned scanline
+   storage during decoding to avoid a second full native image in PSRAM. */
+
 #ifdef ARDUINO_ARCH_ESP32
 #include <esp_heap_caps.h>
 #include <string.h>
@@ -2246,8 +2249,13 @@ static unsigned zlib_decompress(unsigned char** out, size_t* outsize, size_t exp
   } else {
     ucvector v = ucvector_init(*out, *outsize);
     if(expected_size) {
-      /*reserve the memory to avoid intermediate reallocations*/
-      ucvector_resize(&v, *outsize + expected_size);
+      size_t reserve_size;
+      /* Huffman decoding speculatively reserves 260 trailing bytes, including
+         after its final symbol. Include that slack now to avoid a 50% growth
+         and full-image realloc at the end of an otherwise exact-sized map. */
+      if(lodepng_addofl(*outsize, expected_size, &reserve_size) ||
+         lodepng_addofl(reserve_size, 260, &reserve_size)) return 105;
+      if(!ucvector_resize(&v, reserve_size)) return 83;
       v.size = *outsize;
     }
     error = lodepng_zlib_decompressv(&v, in, insize, settings);
@@ -5364,12 +5372,20 @@ static void decodeGeneric(unsigned char** out, unsigned* w, unsigned* h,
 
   if(!state->error) {
     outsize = lodepng_get_raw_size(*w, *h, &state->info_png.color);
-    *out = (unsigned char*)lodepng_malloc(outsize);
-    if(!*out) state->error = 83; /*alloc fail*/
-  }
-  if(!state->error) {
-    lodepng_memset(*out, 0, outsize);
-    state->error = postProcessScanlines(*out, scanlines, *w, *h, &state->info_png);
+    if(state->info_png.interlace_method == 0 && lodepng_get_bpp(&state->info_png.color) >= 8) {
+      /* unfilter explicitly supports overlapping input/output. Each output row
+         starts before its filtered input row; no unread bytes are overwritten. */
+      *out = scanlines;
+      state->error = postProcessScanlines(*out, scanlines, *w, *h, &state->info_png);
+      scanlines = 0; /* ownership transferred to the caller, including on error */
+    } else {
+      *out = (unsigned char*)lodepng_malloc(outsize);
+      if(!*out) state->error = 83; /*alloc fail*/
+      if(!state->error) {
+        lodepng_memset(*out, 0, outsize);
+        state->error = postProcessScanlines(*out, scanlines, *w, *h, &state->info_png);
+      }
+    }
   }
   lodepng_free(scanlines);
 }

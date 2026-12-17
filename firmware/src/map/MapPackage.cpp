@@ -528,6 +528,13 @@ bool MapPackageManager::fetchStaticRasterMap(double centerLat, double centerLon,
   lodepng_state_init(&pngState);
   pngState.info_raw.colortype = LCT_RGB;
   pngState.info_raw.bitdepth = 8;
+  // Read RGB/RGBA map pixels directly: RGB565 conversion below ignores alpha,
+  // so allocating a second 576x576 RGB image would only waste PSRAM.
+  if (lodepng_inspect(&width, &height, &pngState, payload, payloadLength) == 0 &&
+      pngState.info_png.color.bitdepth == 8 &&
+      (pngState.info_png.color.colortype == LCT_RGB || pngState.info_png.color.colortype == LCT_RGBA)) {
+    pngState.decoder.color_convert = 0;
+  }
   pngState.decoder.ignore_crc = 1;
   pngState.decoder.zlibsettings.ignore_adler32 = 1;
 #ifdef LODEPNG_COMPILE_ANCILLARY_CHUNKS
@@ -535,6 +542,7 @@ bool MapPackageManager::fetchStaticRasterMap(double centerLat, double centerLon,
   pngState.decoder.remember_unknown_chunks = 0;
 #endif
   const unsigned decodeErr = lodepng_decode(&rgb, &width, &height, &pngState, payload, payloadLength);
+  const size_t pixelStride = pngState.info_raw.colortype == LCT_RGBA ? 4 : 3;
   lodepng_state_cleanup(&pngState);
   free(payload);
   Serial.printf("Static map PNG decode: err=%u size=%ux%u rgb=%p heap=%lu psram=%lu\n", decodeErr, width, height, rgb,
@@ -554,7 +562,7 @@ bool MapPackageManager::fetchStaticRasterMap(double centerLat, double centerLon,
     return false;
   }
   for (size_t i = 0; i < static_cast<size_t>(kStaticMapWidth) * kStaticMapHeight; ++i) {
-    const size_t source = map_raster::sourceIndex(i % kStaticMapWidth, i / kStaticMapWidth) * 3;
+    const size_t source = map_raster::sourceIndex(i % kStaticMapWidth, i / kStaticMapWidth) * pixelStride;
     const uint8_t r = rgb[source + 0];
     const uint8_t g = rgb[source + 1];
     const uint8_t b = rgb[source + 2];

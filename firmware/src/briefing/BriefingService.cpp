@@ -2,7 +2,8 @@
 #include "briefing/BriefingDecode.h"
 #include "weather/WeatherFormat.h"
 #include <HTTPClient.h>
-#include <WiFiClientSecure.h>
+#include "network/CooperativeTlsClient.h"
+#include "network/CooperativeJsonReader.h"
 #include <esp_heap_caps.h>
 #include <time.h>
 namespace micro_radar {
@@ -60,7 +61,7 @@ bool BriefingService::fetch(bool sigmet,double lat,double lon,uint32_t& epoch) {
     if(sigmet)snprintf(url,sizeof(url),"https://aviationweather.gov/api/data/sigmet?format=json");
     else snprintf(url,sizeof(url),"https://aviationweather.gov/api/data/pirep?format=json&age=6&bbox=%.3f,%.3f,%.3f,%.3f",
       floor(boxes[i].south*1000)/1000,floor(boxes[i].west*1000)/1000,ceil(boxes[i].north*1000)/1000,ceil(boxes[i].east*1000)/1000);
-    WiFiClientSecure client;HTTPClient http;
+    network::CooperativeTlsClient client;HTTPClient http;
     client.setInsecure();client.setHandshakeTimeout(5);client.setTimeout(8);
     http.setConnectTimeout(6000);http.setTimeout(8000);http.setReuse(false);http.useHTTP10(true);
     http.setUserAgent("DesktopAirspace/0.1 (github.com/Jujubre/Desktop-Airspace_v2)");
@@ -77,10 +78,11 @@ bool BriefingService::fetch(bool sigmet,double lat,double lon,uint32_t& epoch) {
     }
     http.end();
     BriefingAllocator allocator;JsonDocument doc(&allocator);
-    const auto error=deserializeJson(doc,reinterpret_cast<char*>(body.bytes),body.length);
+    network::CooperativeJsonReader reader(reinterpret_cast<const char*>(body.bytes),body.length,[]{vTaskDelay(1);});
+    const auto error=deserializeJson(doc,reader);
     if(error||!doc.is<JsonArray>()){Serial.println("Local briefing: invalid response");return false;}
-    if(sigmet)briefing::sigmets(doc.as<JsonArrayConst>(),lat,lon,epoch,*work_);
-    else briefing::pireps(doc.as<JsonArrayConst>(),lat,lon,epoch,*work_);
+    if(sigmet)briefing::sigmets(doc.as<JsonArrayConst>(),lat,lon,epoch,*work_,[]{vTaskDelay(1);});
+    else briefing::pireps(doc.as<JsonArrayConst>(),lat,lon,epoch,*work_,[]{vTaskDelay(1);});
   }
   return true;
 }

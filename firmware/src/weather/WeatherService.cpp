@@ -1,7 +1,8 @@
 #include "weather/WeatherService.h"
 #include "weather/WeatherDecode.h"
 #include <HTTPClient.h>
-#include <WiFiClientSecure.h>
+#include "network/CooperativeTlsClient.h"
+#include "network/CooperativeJsonReader.h"
 #include <esp_heap_caps.h>
 #include <time.h>
 
@@ -56,7 +57,7 @@ bool WeatherService::fetch(bool taf,double lat,double lon) {
     char url[220] {};
     snprintf(url,sizeof(url),"https://aviationweather.gov/api/data/%s?format=json&bbox=%.5f,%.5f,%.5f,%.5f",
              taf ? "taf" : "metar",boxes[i].south,boxes[i].west,boxes[i].north,boxes[i].east);
-    WiFiClientSecure client;
+    network::CooperativeTlsClient client;
     HTTPClient http;
     client.setInsecure();
     client.setHandshakeTimeout(5); // Same TLS transport policy as the existing map/aircraft providers.
@@ -84,7 +85,8 @@ bool WeatherService::fetch(bool taf,double lat,double lon) {
     http.end();
     PsramAllocator allocator;
     JsonDocument doc(&allocator);
-    const auto error=deserializeJson(doc,reinterpret_cast<char*>(body.bytes),body.length);
+    network::CooperativeJsonReader reader(reinterpret_cast<const char*>(body.bytes),body.length,[]{vTaskDelay(1);});
+    const auto error=deserializeJson(doc,reader);
     if (error || !doc.is<JsonArray>()) { ok=false; continue; }
     if (taf) weather::selectTaf(doc.as<JsonArrayConst>(),lat,lon,work_);
     else weather::selectMetar(doc.as<JsonArrayConst>(),lat,lon,work_);

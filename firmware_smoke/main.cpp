@@ -9,6 +9,7 @@
 #include "esp_lcd_panel_ops.h"
 #include "esp_lcd_panel_rgb.h"
 #include "esp_system.h"
+#include "esp_idf_version.h"
 #endif
 
 #include "../firmware/include/display/SpotpearSmokeDisplay.h"
@@ -27,7 +28,7 @@ constexpr int kHeight = 480;
 constexpr int kScopeRadius = 236;
 constexpr int kScopeEdgeRadius = 235;
 constexpr int kProjectionRadius = 232;
-constexpr const char* kRendererRevision = "layered-r32-operator-accents";
+constexpr const char* kRendererRevision = "layered-r33-rgb-stability";
 
 #ifndef MICRO_RADAR_NATIVE_RENDER
 constexpr gpio_num_t kSpiCs = GPIO_NUM_42;
@@ -610,8 +611,12 @@ void initSt7701() {
   }
 }
 
+#if ESP_IDF_VERSION_MAJOR >= 5
+bool IRAM_ATTR onLcdFrameDone(esp_lcd_panel_handle_t, const esp_lcd_rgb_panel_event_data_t*, void*) {
+#else
 bool IRAM_ATTR onLcdFrameDone(esp_lcd_panel_handle_t, esp_lcd_rgb_panel_event_data_t*, void*) {
-  ++lcd_frame_sequence;
+#endif
+  lcd_frame_sequence = lcd_frame_sequence + 1;
   return false;
 }
 
@@ -629,8 +634,12 @@ bool initRgbPanel() {
   config.timings.vsync_front_porch = 8;
   config.timings.flags.pclk_active_neg = 0;
   config.data_width = 16;
+#if ESP_IDF_VERSION_MAJOR >= 5
+  config.dma_burst_size = 64;
+#else
   config.sram_trans_align = 4;
   config.psram_trans_align = 64;
+#endif
   config.hsync_gpio_num = 38;
   config.vsync_gpio_num = 39;
   config.de_gpio_num = 40;
@@ -641,11 +650,27 @@ bool initRgbPanel() {
     config.data_gpio_nums[i] = pins[i];
   }
   config.flags.fb_in_psram = 1;
+#if ESP_IDF_VERSION_MAJOR >= 5
+  // Internal DMA buffers decouple scanout from map decoding/PSRAM traffic.
+  // The matching high-performance SDK keeps PSRAM available during flash writes.
+#if !CONFIG_SPIRAM_FETCH_INSTRUCTIONS || !CONFIG_SPIRAM_RODATA || !CONFIG_ESP32S3_DATA_CACHE_LINE_64B
+#error "RGB stability requires the pinned high-performance SDK with PSRAM XIP and 64-byte cache lines"
+#endif
+  config.bounce_buffer_size_px = kWidth * 10;
+#else
   config.on_frame_trans_done = onLcdFrameDone;
+#endif
 
   esp_err_t err = esp_lcd_new_rgb_panel(&config, &panel);
   Serial.printf("esp_lcd_new_rgb_panel: %s\n", esp_err_to_name(err));
   if (err != ESP_OK) return false;
+#if ESP_IDF_VERSION_MAJOR >= 5
+  esp_lcd_rgb_panel_event_callbacks_t callbacks = {};
+  callbacks.on_vsync = onLcdFrameDone;
+  err = esp_lcd_rgb_panel_register_event_callbacks(panel, &callbacks, nullptr);
+  if (err != ESP_OK) return false;
+  Serial.printf("RGB scanout: bounce_lines=10 XIP=enabled cache_line=64 pclk=%u\n", config.timings.pclk_hz);
+#endif
   err = esp_lcd_panel_reset(panel);
   Serial.printf("esp_lcd_panel_reset: %s\n", esp_err_to_name(err));
   if (err != ESP_OK) return false;
@@ -1467,7 +1492,6 @@ void drawAircraftMarker(const MicroRadarDisplayAircraft& ac, uint16_t color) {
   int heading = ac.headingDeg % 360;
   if (heading < 0) heading += 360;
   const uint8_t rotationIndex = static_cast<uint8_t>(((heading * sprite.rotations) + 180) / 360) % sprite.rotations;
-  const uint32_t rotationOffset = static_cast<uint32_t>(rotationIndex) * sprite.w * sprite.h;
   const int halfW = static_cast<int>(ceilf(sprite.w * scale * 0.5f));
   const int halfH = static_cast<int>(ceilf(sprite.h * scale * 0.5f));
   const float invScale = 1.0f / scale;
@@ -1475,15 +1499,17 @@ void drawAircraftMarker(const MicroRadarDisplayAircraft& ac, uint16_t color) {
   for (int dy = -halfH; dy <= halfH; ++dy) {
     const int py = cy + dy;
     if (py < 0 || py >= kHeight) continue;
+    const float sy = dy * invScale + (sprite.h - 1) * 0.5f;
+    const int iy = static_cast<int>(sy + 0.5f);
+    if (iy < 0 || iy >= sprite.h) continue;
+    const AircraftSpriteRow& row = sprite.rows[rotationIndex * sprite.h + iy];
     for (int dx = -halfW; dx <= halfW; ++dx) {
       const int px = cx + dx;
       if (px < 0 || px >= kWidth) continue;
       const float sx = dx * invScale + (sprite.w - 1) * 0.5f;
-      const float sy = dy * invScale + (sprite.h - 1) * 0.5f;
       const int ix = static_cast<int>(sx + 0.5f);
-      const int iy = static_cast<int>(sy + 0.5f);
-      if (ix < 0 || ix >= sprite.w || iy < 0 || iy >= sprite.h) continue;
-      const uint32_t idx = rotationOffset + iy * sprite.w + ix;
+      if (ix < row.first || ix >= row.first + row.count) continue;
+      const uint32_t idx = row.offset + ix - row.first;
       const uint8_t alpha = sprite.alpha[idx];
       if (alpha < 18) continue;
       uint16_t pixel = sprite.rgb[idx];

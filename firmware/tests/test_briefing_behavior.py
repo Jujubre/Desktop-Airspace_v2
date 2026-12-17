@@ -19,6 +19,6 @@ def briefing_binary(tmp_path_factory):
                     "-o",str(binary)],check=True)
     return binary
 
-@pytest.mark.parametrize("scenario",["montreal_pireps","canadian_pireps","canadian_sigmet","geometry","dateline","validity_cache","limits_and_unknowns","navigation_time"])
+@pytest.mark.parametrize("scenario",["cooperative_json","montreal_pireps","canadian_pireps","canadian_sigmet","geometry","dateline","validity_cache","limits_and_unknowns","navigation_time"])
 def test_briefing_behavior(briefing_binary,scenario):
     subprocess.run([str(briefing_binary),scenario,str(Path(__file__).parent / "fixtures")],check=True)

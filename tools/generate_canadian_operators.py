@@ -54,7 +54,7 @@ def generate(archive, output):
              '// Active entity names only; no individual owners or addresses.',
              'static const OwnerName kNames[] = {']
     for name in names:
-        lines.append(f'  {{0x{fingerprint(name):016X}ULL, u8{json.dumps(name, ensure_ascii=False)}}},')
+        lines.append(f'  {{0x{fingerprint(name):016X}ULL, {json.dumps(name, ensure_ascii=True)}}},')
     lines += ['};', 'static const AircraftOwner kAircraft[] = {']
     for mode_s, name in sorted(pairs):
         lines.append(f'  {{0x{mode_s:06X}, {indices[name]}}},')

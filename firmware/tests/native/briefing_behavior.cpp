@@ -1,4 +1,5 @@
 #include "briefing/BriefingDecode.h"
+#include "network/CooperativeJsonReader.h"
 #include "ui/TouchGesture.h"
 #include "weather/WeatherFormat.h"
 #include "weather/WeatherTime.h"
@@ -10,9 +11,37 @@ using namespace micro_radar;
 JsonDocument json(const std::string& text) {JsonDocument doc;assert(!deserializeJson(doc,text));return doc;}
 JsonDocument fixture(const char* dir,const char* file) {std::ifstream f(std::string(dir)+"/"+file);std::stringstream s;s<<f.rdbuf();return json(s.str());}
 constexpr uint32_t now=1797524663; // 17 Dec 2026 16:24:23Z, source retrieval time.
+static size_t schedulerBreaks=0;
+static void pauseReader(){++schedulerBreaks;}
 int main(int argc,char** argv) {
  assert(argc==3);const std::string scenario=argv[1];
- if(scenario=="montreal_pireps") {
+ if(scenario=="cooperative_json") {
+  std::string payload="[";
+  for(unsigned i=0;i<4000;++i) {
+   if(i)payload+=",";
+   payload+="{\"id\":"+std::to_string(i)+",\"raw\":\"AÉROCLUB DE MONTRÉAL "+std::string(100,'x')+"\"}";
+  }
+  payload+="]";
+  network::CooperativeJsonReader reader(payload.data(),payload.size(),pauseReader);
+  JsonDocument doc;assert(!deserializeJson(doc,reader));
+  assert(doc.size()==4000&&doc[3999]["id"].as<unsigned>()==3999);
+  assert(!strcmp(doc[0]["raw"].as<const char*>(),("AÉROCLUB DE MONTRÉAL "+std::string(100,'x')).c_str()));
+  assert(schedulerBreaks>=payload.size()/1024-1);
+  assert(reader.read()==-1);
+  schedulerBreaks=0;
+  const std::string bytes(4097,'Q');
+  network::CooperativeJsonReader block(bytes.data(),bytes.size(),pauseReader);
+  assert(block.read()=='Q');
+  std::string copy(5000,'?');
+  assert(block.readBytes(&copy[0],2050)==2050);
+  assert(block.readBytes(&copy[2050],2950)==2046);
+  assert(copy.substr(0,4096)==std::string(4096,'Q'));
+  assert(block.read()==-1&&block.readBytes(&copy[0],1)==0&&schedulerBreaks==4);
+  auto rows=fixture(argv[2],"briefing-pireps-montreal.json");BriefingProduct product;
+  schedulerBreaks=0;
+  briefing::pireps(rows.as<JsonArrayConst>(),45.4706,-73.7408,now,product,pauseReader);
+  assert(schedulerBreaks==rows.size()&&product.count==2);
+ } else if(scenario=="montreal_pireps") {
   auto d=fixture(argv[2],"briefing-pireps-montreal.json");BriefingProduct p;
   briefing::pireps(d.as<JsonArrayConst>(),45.4706,-73.7408,now,p);
   assert(p.count==2&&p.total==2);assert(p.reports[0].observedAt>=p.reports[1].observedAt);

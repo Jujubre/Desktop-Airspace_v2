@@ -8,7 +8,7 @@ int main(int argc, char** argv) {
   assert(argc == 2);
   const std::string scenario = argv[1];
   const char* damaged = "A ROCLUB DE MONTR AL INC. / MONTREAL FLYING CLUB INC.";
-  const char* correct = u8"AÉROCLUB DE MONTRÉAL INC. / MONTREAL FLYING CLUB INC.";
+  const char* correct = "AÉROCLUB DE MONTRÉAL INC. / MONTREAL FLYING CLUB INC.";
   if (scenario == "c_grtc") {
     const char* restored = operator_names::restore("c0737d", damaged);
     assert(std::string(restored) == correct);
@@ -36,9 +36,9 @@ int main(int argc, char** argv) {
     }
   } else if (scenario == "unicode") {
     assert(std::string(operator_names::restore("C0737D", correct)) == correct);
-    const char* decomposed = u8"AE\u0301ROCLUB DE MONTRE\u0301AL INC.";
+    const char* decomposed = "AE\u0301ROCLUB DE MONTRE\u0301AL INC.";
     assert(operator_names::restore("C0737D", decomposed) == decomposed);
-    const char* unrelated = u8"ÉCOLE DE PILOTAGE DU QUÉBEC";
+    const char* unrelated = "ÉCOLE DE PILOTAGE DU QUÉBEC";
     assert(operator_names::restore("C0737D", unrelated) == unrelated);
   } else assert(false);
 }

@@ -1,4 +1,5 @@
 #include "providers/ProviderManager.h"
+#include "network/TlsMemory.h"
 
 #include <Arduino.h>
 #include <algorithm>
@@ -29,6 +30,7 @@ bool cacheCurrent(uint32_t cacheMs, double cacheLat, double cacheLon, uint16_t c
 }
 
 bool fallbackTlsHeadroomOk() {
+  if (network::tlsUsesExternalMemory()) return network::tlsHeadroom(false);
   return ESP.getFreeHeap() >= kFallbackTlsMinFreeHeap && ESP.getMaxAllocHeap() >= kFallbackTlsMinMaxBlock;
 }
 

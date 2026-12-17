@@ -69,9 +69,10 @@ inline void rawText(BriefingReport& out,const char* raw) {
   if(!raw)raw="";
   out.truncated=strlen(raw)>=sizeof(out.raw);snprintf(out.raw,sizeof(out.raw),"%s",raw);
 }
-inline void pireps(JsonArrayConst rows,double lat,double lon,uint32_t now,BriefingProduct& out) {
+inline void pireps(JsonArrayConst rows,double lat,double lon,uint32_t now,BriefingProduct& out,void (*pause)()=nullptr) {
   if(rows.size()>=400)out.limited=true;
   for(JsonVariantConst row:rows) {
+    if(pause)pause();
     double a,b;if(!point(row,a,b)||!row["obsTime"].is<uint32_t>()){++out.skipped;continue;}
     BriefingReport r;r.observedAt=row["obsTime"].as<uint32_t>();
     if(!current(r,false,now))continue;
@@ -103,9 +104,10 @@ inline void pireps(JsonArrayConst rows,double lat,double lon,uint32_t now,Briefi
     retain(out,r,false);
   }
 }
-inline void sigmets(JsonArrayConst rows,double lat,double lon,uint32_t now,BriefingProduct& out) {
+inline void sigmets(JsonArrayConst rows,double lat,double lon,uint32_t now,BriefingProduct& out,void (*pause)()=nullptr) {
   if(rows.size()>=400)out.limited=true;
   for(JsonVariantConst row:rows) {
+    if(pause)pause();
     if(!row["validTimeFrom"].is<uint32_t>()||!row["validTimeTo"].is<uint32_t>()){++out.skipped;continue;}
     BriefingReport r;r.from=row["validTimeFrom"].as<uint32_t>();r.to=row["validTimeTo"].as<uint32_t>();
     const char* raw=row["rawSigmet"]|"";

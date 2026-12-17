@@ -1,4 +1,5 @@
 #include "app/Application.h"
+#include "network/TlsMemory.h"
 
 #include <HTTPClient.h>
 #include <WiFi.h>
@@ -9,10 +10,6 @@
 
 namespace micro_radar {
 namespace {
-constexpr uint32_t kTlsCriticalFreeHeap = 52000;
-constexpr uint32_t kTlsCriticalMaxBlock = 30000;
-constexpr uint32_t kTlsBackgroundFreeHeap = 70000;
-constexpr uint32_t kTlsBackgroundMaxBlock = 42000;
 constexpr uint32_t kProviderMinFreeHeap = 46000;
 constexpr uint32_t kProviderLowHeapBackoffMs = 9000;
 
@@ -57,11 +54,7 @@ bool hasAircraftMetadata(const Aircraft& aircraft) {
 }
 
 bool tlsHeadroomOk(bool selectedPriority) {
-  const uint32_t freeHeap = ESP.getFreeHeap();
-  const uint32_t maxBlock = ESP.getMaxAllocHeap();
-  const uint32_t minFree = selectedPriority ? kTlsCriticalFreeHeap : kTlsBackgroundFreeHeap;
-  const uint32_t minBlock = selectedPriority ? kTlsCriticalMaxBlock : kTlsBackgroundMaxBlock;
-  return freeHeap >= minFree && maxBlock >= minBlock;
+  return network::tlsHeadroom(selectedPriority);
 }
 
 String compactIcao(String icao24) {
@@ -254,6 +247,7 @@ RouteLookupRecord fetchRouteEnrichment(const Aircraft& source,uint16_t timeoutMs
 }  // namespace
 
 void Application::begin() {
+  network::configureTlsMemory();
   networkMutex_ = xSemaphoreCreateMutex();
   Serial.println("Application.begin: config");
   config_.begin();
@@ -323,14 +317,14 @@ void Application::weatherTask() {
     const AppConfig cfg = config_.get();
     if (!routeLookupWaiting_.load(std::memory_order_relaxed) &&
         weather_.due(cfg.homeLat, cfg.homeLon, millis()) && WiFi.status() == WL_CONNECTED &&
-        ESP.getFreeHeap() >= kTlsBackgroundFreeHeap && ESP.getMaxAllocHeap() >= kTlsBackgroundMaxBlock) {
+        tlsHeadroomOk(false)) {
       if (!networkMutex_ || xSemaphoreTake(networkMutex_, pdMS_TO_TICKS(500)) == pdTRUE) {
         weather_.refresh(cfg.homeLat, cfg.homeLon);
         if (networkMutex_) xSemaphoreGive(networkMutex_);
       }
     }
     if (!routeLookupWaiting_.load(std::memory_order_relaxed) && WiFi.status() == WL_CONNECTED &&
-        ESP.getFreeHeap() >= kTlsBackgroundFreeHeap && ESP.getMaxAllocHeap() >= kTlsBackgroundMaxBlock &&
+        tlsHeadroomOk(false) &&
         briefing_.due(cfg.homeLat, cfg.homeLon, millis())) {
       if (!networkMutex_ || xSemaphoreTake(networkMutex_, pdMS_TO_TICKS(500)) == pdTRUE) {
         briefing_.refresh(cfg.homeLat, cfg.homeLon);
@@ -447,7 +441,7 @@ void Application::providerTask() {
     const uint32_t freeHeap = ESP.getFreeHeap();
     Serial.printf("Provider poll: %.6f, %.6f, %u NM heap=%u max=%u\n", cfg.homeLat, cfg.homeLon, rangeNm, static_cast<unsigned>(freeHeap),
                   static_cast<unsigned>(ESP.getMaxAllocHeap()));
-    if (freeHeap < kProviderMinFreeHeap) {
+    if (freeHeap < (network::tlsUsesExternalMemory() ? 26000U : kProviderMinFreeHeap)) {
       Serial.printf("Provider poll skipped: low heap keeps web alive free=%u\n", static_cast<unsigned>(freeHeap));
       vTaskDelay(pdMS_TO_TICKS(kProviderLowHeapBackoffMs));
       continue;
