@@ -1,4 +1,6 @@
 #include "providers/OpenSkyProvider.h"
+#include "network/CooperativeTlsClient.h"
+#include "network/HttpBodyStream.h"
 
 #include <ArduinoJson.h>
 #include <HTTPClient.h>
@@ -46,14 +48,17 @@ String OpenSkyProvider::makeBoundsUrl(geo::Location origin, uint16_t radiusNm) c
 }
 
 bool OpenSkyProvider::fetchAircraft(geo::Location origin, uint16_t radiusNm, std::vector<Aircraft>* out) {
-  WiFiClientSecure client;
+  network::CooperativeTlsClient client;
   client.setInsecure();
     client.setHandshakeTimeout(5);
   HTTPClient http;
   http.setConnectTimeout(2500);
   http.setTimeout(4500);
   http.setReuse(false);
-  http.useHTTP10(true);
+  http.useHTTP10(false);
+  http.addHeader("Accept-Encoding", "identity");
+  const char* responseHeaders[] = {"Transfer-Encoding"};
+  http.collectHeaders(responseHeaders, 1);
   http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
   if (!http.begin(client, makeBoundsUrl(origin, radiusNm))) {
     status_.lastError = ProviderError::Network;
@@ -67,7 +72,7 @@ bool OpenSkyProvider::fetchAircraft(geo::Location origin, uint16_t radiusNm, std
     http.end();
     return false;
   }
-  Stream& stream = http.getStream();
+  network::HttpBodyStream stream(http.getStream(), http.header("Transfer-Encoding").equalsIgnoreCase("chunked"));
   const bool ok = parsePayload(stream, origin, radiusNm, out);
   http.end();
   if (ok) {

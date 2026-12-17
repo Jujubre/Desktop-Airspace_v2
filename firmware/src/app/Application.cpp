@@ -1,5 +1,6 @@
 #include "app/Application.h"
 #include "network/TlsMemory.h"
+#include "network/CooperativeTlsClient.h"
 
 #include <HTTPClient.h>
 #include <WiFi.h>
@@ -111,7 +112,7 @@ bool fetchAircraftMetadata(const Aircraft& source, Aircraft* enrichment, uint16_
   const String icao24 = compactIcao(source.icao24);
   if (icao24.length() < 4) return false;
 
-  WiFiClientSecure* client = new WiFiClientSecure();
+  network::CooperativeTlsClient* client = new network::CooperativeTlsClient();
   HTTPClient* http = new HTTPClient();
   if (!client || !http) {
     delete client;
@@ -197,7 +198,7 @@ RouteLookupRecord fetchRouteEnrichment(const Aircraft& source,uint16_t timeoutMs
     result.state=RouteLookupState::NotFound;
     return result;
   }
-  WiFiClientSecure client;
+  network::CooperativeTlsClient client;
   HTTPClient http;
   client.setInsecure();
   client.setHandshakeTimeout(3);

@@ -1,4 +1,6 @@
 #include "providers/AdsbExchangeJsonProvider.h"
+#include "network/CooperativeTlsClient.h"
+#include "network/HttpBodyStream.h"
 
 #include <ArduinoJson.h>
 #include <HTTPClient.h>
@@ -108,7 +110,7 @@ bool AdsbExchangeJsonProvider::fetchAircraft(geo::Location origin, uint16_t radi
   const String url = makeRadiusUrl(origin, radiusNm);
   const bool secure = url.startsWith("https://");
   WiFiClient plainClient;
-  WiFiClientSecure secureClient;
+  network::CooperativeTlsClient secureClient;
   if (secure) {
     secureClient.setInsecure();
     secureClient.setHandshakeTimeout(5);
@@ -117,7 +119,10 @@ bool AdsbExchangeJsonProvider::fetchAircraft(geo::Location origin, uint16_t radi
   http.setConnectTimeout(2500);
   http.setTimeout(3500);
   http.setReuse(false);
-  http.useHTTP10(true);
+  http.useHTTP10(false);
+  http.addHeader("Accept-Encoding", "identity");
+  const char* responseHeaders[] = {"Transfer-Encoding"};
+  http.collectHeaders(responseHeaders, 1);
   http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
   const bool began = secure ? http.begin(secureClient, url) : http.begin(plainClient, url);
   if (!began) {
@@ -132,7 +137,7 @@ bool AdsbExchangeJsonProvider::fetchAircraft(geo::Location origin, uint16_t radi
     http.end();
     return false;
   }
-  Stream& stream = http.getStream();
+  network::HttpBodyStream stream(http.getStream(), http.header("Transfer-Encoding").equalsIgnoreCase("chunked"));
   const bool ok = parsePayload(stream, origin, radiusNm, out);
   http.end();
   if (ok) {

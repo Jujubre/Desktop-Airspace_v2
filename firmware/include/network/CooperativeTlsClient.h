@@ -11,6 +11,25 @@ class CooperativeTlsClient : public WiFiClientSecure {
   int read(uint8_t* buffer, size_t length) override {
     cooperate(); return WiFiClientSecure::read(buffer, length);
   }
+  size_t readBytes(char* buffer, size_t length) override {
+    size_t count = 0;
+    uint32_t lastData = millis();
+    while (count < length) {
+      const int received = read(reinterpret_cast<uint8_t*>(buffer) + count, length - count);
+      if (received > 0) {
+        count += received;
+        lastData = millis();
+      } else {
+        if (!connected()) break;
+        if (millis() - lastData >= getTimeout()) { stop(); break; }
+        vTaskDelay(1);
+      }
+    }
+    return count;
+  }
+  size_t readBytes(uint8_t* buffer, size_t length) override {
+    return readBytes(reinterpret_cast<char*>(buffer), length);
+  }
  private:
   uint32_t lastYieldMs_ = 0;
   void cooperate() {

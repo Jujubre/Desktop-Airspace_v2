@@ -23,7 +23,7 @@ class ProviderManager {
   bool interactivePending() const { return interactivePending_ && interactivePending_->load(std::memory_order_relaxed); }
   const std::atomic<bool>* interactivePending_ {nullptr};
   ProviderMode mode_ {ProviderMode::Automatic};
-  AdsbExchangeJsonProvider adsbLol_ {"http://api.adsb.lol/v2", "ADSB.lol ODbL 1.0", 5, ProviderId::AdsbLol};
+  AdsbExchangeJsonProvider adsbLol_ {"https://api.adsb.lol/v2", "ADSB.lol ODbL 1.0", 5, ProviderId::AdsbLol};
   AdsbExchangeJsonProvider adsbFi_ {"https://opendata.adsb.fi/api/v3", "ADSB.fi open data", 1, ProviderId::AdsbFi};
   AdsbExchangeJsonProvider airplanesLive_ {"https://api.airplanes.live/v2", "Airplanes.live non-commercial API", 1, ProviderId::AirplanesLive};
   OpenSkyProvider openSky_;

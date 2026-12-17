@@ -160,6 +160,7 @@ These controls require firmware built from this source. The checked-in `releases
 - Tapping an aircraft opens a details page. Route and airline enrichment is fetched on demand from ADSBDB by callsign. The selected lookup takes priority over optional provider fallbacks and background map/weather work. It uses a single-aircraft snapshot to preserve TLS memory headroom.
 - Route outcomes are cached: available routes for 6 hours, unknown routes for 30 minutes, temporary failures for 30 seconds. Missing airline names do not invalidate a known origin/destination. A callsign change clears the previous flight's route; late responses cannot attach it to the new flight.
 - Aircraft details distinguish **WAITING NETWORK**, **LOADING...**, **NOT AVAILABLE**, **RETRY LATER**, **NO CALLSIGN**, and **OFFLINE**. A loading message changes to **RETRY LATER** after 8 seconds; the first lookup still depends on DNS, network availability and the external service. TCP and TLS handshake timeouts are explicitly set so a TLS stall cannot occupy the connection for its former 120-second default.
+- Traffic providers use HTTPS and HTTP/1.1, decoding chunked responses as a stream. Temporary empty TLS reads wait for the configured timeout instead of truncating aircraft JSON; stalled connections close cleanly.
 - The web control panel is served directly by the device and is used for Wi-Fi, location, range, provider, map, and styling settings.
 
 ## License
