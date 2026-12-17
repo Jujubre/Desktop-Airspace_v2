@@ -1,5 +1,6 @@
 #include "ui/RadarUi.h"
 #include "text/Utf8.h"
+#include "aircraft/CanadianOperatorNames.h"
 #include "ui/TouchGesture.h"
 #include "weather/WeatherFormat.h"
 #include "weather/WeatherTime.h"
@@ -188,8 +189,12 @@ void copyLabel(char* out, const String& value) {
   out[n] = '\0';
 }
 
+void copyText(char* out, size_t outSize, const char* value) {
+  text::copy(out, outSize, value);
+}
+
 void copyText(char* out, size_t outSize, const String& value) {
-  text::copy(out, outSize, value.c_str());
+  copyText(out, outSize, value.c_str());
 }
 
 bool isEmergencyAircraft(const Aircraft& aircraft) {
@@ -542,8 +547,18 @@ void RadarUi::tick() {
                    aircraftSnapshot[i].typeCode.available() ? aircraftSnapshot[i].typeCode.value : "");
           copyText(state.aircraft[i].airline, sizeof(state.aircraft[i].airline),
                    aircraftSnapshot[i].airlineName.available() ? aircraftSnapshot[i].airlineName.value : "");
-          copyText(state.aircraft[i].operatorName, sizeof(state.aircraft[i].operatorName),
-                   aircraftSnapshot[i].operatorName.available() ? aircraftSnapshot[i].operatorName.value : "");
+          const char* rawOperatorName = aircraftSnapshot[i].operatorName.available() ? aircraftSnapshot[i].operatorName.value.c_str() : "";
+          const char* operatorName = operator_names::restore(aircraftSnapshot[i].icao24.c_str(), rawOperatorName);
+          if (aircraftSnapshot[i].selected && operatorName != rawOperatorName) {
+            static const char* lastRestoredName = nullptr;
+            static char lastRestoredIcao[7] {};
+            if (lastRestoredName != operatorName || strcmp(lastRestoredIcao, aircraftSnapshot[i].icao24.c_str())) {
+              copyText(lastRestoredIcao, sizeof(lastRestoredIcao), aircraftSnapshot[i].icao24);
+              lastRestoredName = operatorName;
+              Serial.printf("Operator accents restored: %s %s\n", lastRestoredIcao, operatorName);
+            }
+          }
+          copyText(state.aircraft[i].operatorName, sizeof(state.aircraft[i].operatorName), operatorName);
           copyText(state.aircraft[i].modelName, sizeof(state.aircraft[i].modelName),
                    aircraftSnapshot[i].modelName.available() ? aircraftSnapshot[i].modelName.value : "");
           copyText(state.aircraft[i].routeOrigin, sizeof(state.aircraft[i].routeOrigin),
@@ -571,8 +586,7 @@ void RadarUi::tick() {
             copyText(state.selectedDetails.icao, sizeof(state.selectedDetails.icao), aircraftSnapshot[i].icao24);
             copyText(state.selectedDetails.airline, sizeof(state.selectedDetails.airline),
                      aircraftSnapshot[i].airlineName.available() ? aircraftSnapshot[i].airlineName.value : "");
-            copyText(state.selectedDetails.operatorName, sizeof(state.selectedDetails.operatorName),
-                     aircraftSnapshot[i].operatorName.available() ? aircraftSnapshot[i].operatorName.value : "");
+            copyText(state.selectedDetails.operatorName, sizeof(state.selectedDetails.operatorName), operatorName);
             copyText(state.selectedDetails.modelName, sizeof(state.selectedDetails.modelName),
                      aircraftSnapshot[i].modelName.available() ? aircraftSnapshot[i].modelName.value : "");
           }

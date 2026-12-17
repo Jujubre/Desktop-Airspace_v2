@@ -1,6 +1,7 @@
 #define MICRO_RADAR_NATIVE_RENDER
 #include "../../../firmware_smoke/main.cpp"
 #include "map/MapRaster.h"
+#include "aircraft/CanadianOperatorNames.h"
 #include "weather/WeatherTime.h"
 #include <assert.h>
 #include <chrono>
@@ -534,6 +535,48 @@ int main(int argc, char** argv) {
     strcpy(details.icao, ac.icao);
     drawFrame();
     assert(std::string(detailScrollValue(ac, 1)) == details.modelName);
+  } else if (scenario == "c_grtc_accents") {
+    aircraft(1);
+    auto& ac = display_state.aircraft[0];
+    auto& details = display_state.selectedDetails;
+    strcpy(ac.icao, "C0737D"); strcpy(ac.label, "C-GRTC");
+    ac.selected = true; display_state.detailOpen = true;
+    strcpy(details.icao, ac.icao);
+    const char* damaged = "A ROCLUB DE MONTR AL INC. / MONTREAL FLYING CLUB INC.";
+    micro_radar::text::copy(details.operatorName, sizeof(details.operatorName),
+      micro_radar::operator_names::restore(ac.icao, damaged));
+    assert(std::string(details.operatorName) == u8"AÉROCLUB DE MONTRÉAL INC. / MONTREAL FLYING CLUB INC.");
+    for (uint8_t style = 0; style < 3; ++style) for (uint8_t rotation = 0; rotation < 4; ++rotation) {
+      display_state.fontStyle = style; display_state.displayRotation = rotation;
+      detail_cache_valid = false; drawFrame();
+      const auto pixel = [&](int x, int y) {
+        if (rotation == 1) return hostScreen[x * 480 + 479 - y];
+        if (rotation == 2) return hostScreen[(479 - y) * 480 + 479 - x];
+        if (rotation == 3) return hostScreen[(479 - x) * 480 + y];
+        return hostScreen[y * 480 + x];
+      };
+      for (const char* prefix : {"A", u8"AÉROCLUB DE MONTR"}) {
+        const int x = 200 + textWidth(prefix, 2);
+        unsigned accent = 0, body = 0;
+        for (int yy = 122; yy < 142; ++yy) for (int xx = x; xx < x + 10; ++xx) {
+          const uint16_t ink = pixel(xx, yy);
+          if (((ink >> 11) & 31) > 20 && ((ink >> 5) & 63) > 40 && (ink & 31) > 20) {
+            if (yy < 128) ++accent; else ++body;
+          }
+        }
+        if (!accent || !body) fprintf(stderr, "Accent missing style=%u rotation=%u prefix=%s x=%d accent=%u body=%u\n", style, rotation, prefix, x, accent, body);
+        assert(accent > 0 && body > 0); // Both É letters survive the complete detail-page pipeline.
+      }
+      if (argc > 2 && !style && !rotation) {
+        std::ofstream output(std::string(argv[2]) + "/c-grtc-accents.ppm", std::ios::binary);
+        output << "P6\n480 480\n255\n";
+        for (uint16_t p : hostScreen) {
+          const char rgb[] = {static_cast<char>(((p >> 11) & 31) * 255 / 31),
+                             static_cast<char>(((p >> 5) & 63) * 255 / 63), static_cast<char>((p & 31) * 255 / 31)};
+          output.write(rgb, 3);
+        }
+      }
+    }
   } else if (scenario == "pinch_overlay") {
     aircraft(48);
     sweep_angle=35;
