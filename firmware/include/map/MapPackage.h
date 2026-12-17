@@ -89,6 +89,8 @@ class MapPackageManager {
 
  private:
   bool loadActivePackage();
+  bool loadRasterCache();
+  bool saveRasterCache();
   bool saveActivePackage(double centerLat, double centerLon, uint16_t radiusNm);
   bool fetchStaticRasterMap(double centerLat, double centerLon, uint16_t radiusNm, const String& geoapifyApiKey, MapStyle style);
   void fetchGeoapifyAirports(double centerLat, double centerLon, uint16_t radiusNm, const String& geoapifyApiKey);

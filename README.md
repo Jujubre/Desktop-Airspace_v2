@@ -139,7 +139,7 @@ These controls require firmware built from this source. The checked-in `releases
 
 - Aircraft and route data depend on public/open data providers, Wi-Fi quality, and local ADS-B coverage.
 - Some aircraft may not expose full route, airline, model, or callsign information.
-- Map display requires a valid Geoapify API key and internet access.
+- Downloading a new map requires a valid Geoapify API key and internet access. The last successful map is kept on the device and restored at startup; changing location, range or style requests a matching map.
 - Public aviation providers may have rate limits, availability limits, or non-commercial terms. Review each provider's terms before redistribution or public deployment.
 - This is a personal/open hobby project, not certified aviation equipment.
 - Works with user-entered coordinates worldwide where public aircraft data providers and map data are available. If map data is unavailable, the radar can still show aircraft over the radar display.
@@ -151,7 +151,7 @@ These controls require firmware built from this source. The checked-in `releases
 - Aircraft from multiple providers are merged by ICAO address, filtered by range and ground/airborne setting, and their positions are interpolated between provider updates. Moving targets continue advancing during interpolation; delayed fixes and page transitions preserve motion continuity without rewinding an aircraft along its reported heading.
 - Time-zone rules are bundled from IANA tzdata; regenerate the lookup with `python3 tools/generate_time_zones.py` after time-zone rule changes.
 - The sweep follows LCD refresh timing. Aircraft scenes are prepared one aircraft at a time and applied in short image bands, so a busy sky does not require one large redraw during a sweep frame. Initial map decoding and rebuilding can still briefly pause animation.
-- The map layer uses Geoapify static map images. Map style and brightness can be changed in the control panel.
+- The map layer uses Geoapify static map images. Map style and brightness can be changed in the control panel. The local raster cache includes airport markers and verifies its dimensions, metadata and checksum before use. Incomplete or corrupt cache files fall back to a fresh download.
 - Airport markers are fetched from Geoapify Places and drawn by the firmware over the map.
 - Tapping an aircraft opens a details page. Route and airline enrichment is fetched on demand from ADSBDB by callsign. The selected lookup takes priority over optional provider fallbacks and background map/weather work. It uses a single-aircraft snapshot to preserve TLS memory headroom.
 - Route outcomes are cached: available routes for 6 hours, unknown routes for 30 minutes, temporary failures for 30 seconds. Missing airline names do not invalidate a known origin/destination. A callsign change clears the previous flight's route; late responses cannot attach it to the new flight.

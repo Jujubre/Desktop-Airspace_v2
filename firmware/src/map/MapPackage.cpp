@@ -1,5 +1,6 @@
 #include "map/MapPackage.h"
 #include "map/MapRaster.h"
+#include "map/MapRasterCache.h"
 
 #include <ArduinoJson.h>
 #include <HTTPClient.h>
@@ -22,6 +23,8 @@ constexpr uint8_t kMapRoadMinor = 5;
 constexpr uint8_t kMapWater = 6;
 constexpr uint8_t kMapAirport = 10;
 constexpr const char* kMapJsonPath = "/map_active.json";
+constexpr const char* kRasterCachePath = "/map_raster.bin";
+constexpr const char* kRasterCacheTemp = "/map_raster.tmp";
 constexpr uint8_t kDynamicMapSchemaVersion = 14;
 constexpr uint16_t kStaticMapWidth = 480;
 constexpr uint16_t kStaticMapHeight = 480;
@@ -348,6 +351,7 @@ bool MapPackageManager::begin() {
   active_ = loadActivePackage();
   rasterActive_ = false;
   status_ = active_ ? "active dynamic package" : "radar-only: no active package";
+  loadRasterCache();
   Serial.printf("Map begin: active=%d center=%.6f,%.6f range=%u schema=%u\n", active_, activeCenterLat_,
                 activeCenterLon_, activeRadiusNm_, kDynamicMapSchemaVersion);
   return true;
@@ -580,6 +584,7 @@ bool MapPackageManager::fetchStaticRasterMap(double centerLat, double centerLon,
   status_ = "active static map: Geoapify PNG " + String(kStaticMapWidth) + "x" + String(kStaticMapHeight) + " " + styleParam +
             ", airports=" + String(points_.size());
   Serial.println("Map save: " + status_);
+  saveRasterCache();
   return true;
 }
 
@@ -863,6 +868,81 @@ bool MapPackageManager::loadActivePackage() {
   attribution_ = doc["attribution"] | "Map data © OpenStreetMap contributors";
   rasterActive_ = false;
   return !segments_.empty() || !points_.empty();
+}
+
+bool MapPackageManager::loadRasterCache() {
+  if (!LittleFS.exists(kRasterCachePath)) return false;
+  const uint32_t start = millis();
+  File file = LittleFS.open(kRasterCachePath, "r");
+  map_cache::Header header {};
+  if (!file || file.read(reinterpret_cast<uint8_t*>(&header), sizeof(header)) != sizeof(header) ||
+      !map_cache::valid(header, file.size())) return false;
+  auto* pixels = static_cast<uint16_t*>(heap_caps_malloc(map_cache::kPixels * sizeof(uint16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+  if (!pixels) return false; // A cache must never consume TLS's internal RAM.
+  const size_t bytes = map_cache::kPixels * sizeof(uint16_t);
+  if (file.read(reinterpret_cast<uint8_t*>(pixels), bytes) != bytes || map_cache::checksum(header, pixels) != header.checksum) {
+    free(pixels);
+    Serial.println("Map cache: rejected incomplete or corrupt image");
+    return false;
+  }
+  file.close();
+  rasterBackground_ = pixels;
+  rasterHash_ = fnv1a(pixels, map_cache::kPixels);
+  rasterCenterLat_ = activeCenterLat_ = header.lat;
+  rasterCenterLon_ = activeCenterLon_ = header.lon;
+  rasterRangeNm_ = activeRadiusNm_ = header.range;
+  rasterStyle_ = activeStyle_ = static_cast<MapStyle>(header.style);
+  active_ = rasterActive_ = true;
+  segments_.clear();
+  points_.clear();
+  for (uint8_t i = 0; i < header.pointCount; ++i) {
+    const auto& point = header.points[i];
+    points_.push_back({{point.lat, point.lon}, point.kind, String(point.code)});
+  }
+  packageId_ = "geoapify-static";
+  version_ = "1";
+  attribution_ = "Map image Geoapify; map data OpenStreetMap contributors";
+  status_ = "active static map: local cache";
+  Serial.printf("Map cache: restored in %lu ms, airports=%u\n", static_cast<unsigned long>(millis() - start), header.pointCount);
+  return true;
+}
+
+bool MapPackageManager::saveRasterCache() {
+  if (!rasterActive_ || !rasterBackground_) return false;
+  map_cache::Header header {};
+  header.magic = map_cache::kMagic;
+  header.version = 1;
+  header.lat = rasterCenterLat_; header.lon = rasterCenterLon_;
+  header.range = rasterRangeNm_;
+  header.width = header.height = map_cache::kSize;
+  header.style = static_cast<uint8_t>(rasterStyle_);
+  header.pointCount = std::min<size_t>(map_cache::kMaxPoints, points_.size());
+  for (uint8_t i = 0; i < header.pointCount; ++i) {
+    header.points[i].lat = points_[i].location.lat;
+    header.points[i].lon = points_[i].location.lon;
+    header.points[i].kind = points_[i].kind;
+    snprintf(header.points[i].code, sizeof(header.points[i].code), "%s", points_[i].code.c_str());
+  }
+  header.checksum = map_cache::checksum(header, rasterBackground_);
+  // Replace atomically so a power interruption keeps the last complete map.
+  const size_t bytes = map_cache::kPixels * sizeof(uint16_t);
+  LittleFS.remove(kRasterCacheTemp);
+  if (LittleFS.totalBytes() - LittleFS.usedBytes() < bytes + sizeof(header) + 16384) {
+    Serial.println("Map cache: skipped, insufficient storage");
+    return false;
+  }
+  File file = LittleFS.open(kRasterCacheTemp, "w");
+  if (!file) return false;
+  const bool written = file.write(reinterpret_cast<const uint8_t*>(&header), sizeof(header)) == sizeof(header) &&
+                       file.write(reinterpret_cast<const uint8_t*>(rasterBackground_), bytes) == bytes;
+  file.flush(); file.close();
+  if (!written || !LittleFS.rename(kRasterCacheTemp, kRasterCachePath)) {
+    LittleFS.remove(kRasterCacheTemp);
+    Serial.println("Map cache: save failed; downloaded map remains active");
+    return false;
+  }
+  Serial.println("Map cache: saved for next startup");
+  return true;
 }
 
 void MapPackageManager::loadEastMedSeedIfApplicable(double centerLat, double centerLon) {

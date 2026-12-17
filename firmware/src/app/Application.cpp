@@ -296,7 +296,8 @@ void Application::loop() {
   wifi_.tick(millis());
   if (wifi_.takeMenuRequest()) ui_.openSetup();
   ui_.tick();
-  yield();
+  // Block for one tick so the lower-priority map task can also progress.
+  vTaskDelay(1);
 }
 
 void Application::providerTaskEntry(void* arg) {
