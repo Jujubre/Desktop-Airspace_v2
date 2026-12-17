@@ -19,6 +19,7 @@
 #include "../firmware/include/map/MapRaster.h"
 
 #include <string.h>
+#include "../firmware/include/text/Utf8.h"
 
 namespace {
 constexpr int kWidth = 480;
@@ -26,7 +27,7 @@ constexpr int kHeight = 480;
 constexpr int kScopeRadius = 236;
 constexpr int kScopeEdgeRadius = 235;
 constexpr int kProjectionRadius = 232;
-constexpr const char* kRendererRevision = "layered-r28-local-briefing";
+constexpr const char* kRendererRevision = "layered-r29-briefing-scroll-utf8";
 
 #ifndef MICRO_RADAR_NATIVE_RENDER
 constexpr gpio_num_t kSpiCs = GPIO_NUM_42;
@@ -243,6 +244,7 @@ uint32_t aircraftLayerHash() {
 uint32_t detailLayerHash() {
   uint32_t h = 2166136261UL;
   h = hashBytes(h, &displayState().detailOpen, sizeof(displayState().detailOpen));
+  h = hashBytes(h, &displayState().displayRotation, sizeof(displayState().displayRotation));
   h = hashBytes(h, &displayState().fontStyle, sizeof(displayState().fontStyle));
   h = hashBytes(h, &displayState().brightness, sizeof(displayState().brightness));
   h = hashBytes(h, &displayState().scopeOutsideColor, sizeof(displayState().scopeOutsideColor));
@@ -1250,31 +1252,39 @@ void drawGlyphCell(int x, int y, int w, int h, uint16_t color, uint8_t style) {
   }
 }
 
-void drawChar(int x, int y, char c, uint16_t color, int scale = 1) {
+void drawChar(int x, int y, micro_radar::text::Glyph glyph, uint16_t color, int scale = 1,
+              int clipLeft = 0, int clipRight = kWidth) {
+  const char c = static_cast<char>(glyph.base);
   const uint8_t style = displayState().fontStyle > 2 ? 0 : displayState().fontStyle;
   const uint8_t width = glyphPixelWidth(c);
-  for (int row = 0; row < 7; ++row) {
-    const uint8_t bits = styledGlyphRow(c, row);
+  const int firstRow = glyph.accent != micro_radar::text::None && glyph.accent != micro_radar::text::Cedilla ? -3 : 0;
+  const int lastRow = glyph.accent == micro_radar::text::Cedilla ? 9 : 7;
+  for (int row = firstRow; row < lastRow; ++row) {
+    const uint8_t bits = row >= 0 && row < 7 ? styledGlyphRow(c, row) : micro_radar::text::accentRow(glyph.accent, row);
     for (int col = 0; col < width; ++col) {
-      if (bits & (1 << (4 - col))) drawGlyphCell(x + col * scale, y + row * scale, scale, scale, color, style);
+      if (bits & (1 << (4 - col))) {
+        const int left = max(clipLeft, x + col * scale);
+        const int right = min(clipRight, x + (col + 1) * scale);
+        if (right > left) drawGlyphCell(left, y + row * scale, right - left, scale, color, style);
+      }
     }
   }
 }
 
 void drawText(int x, int y, const char* text, uint16_t color, int scale = 1) {
   int cursor = x;
-  while (*text) {
-    if (*text != ' ') drawChar(cursor, y, *text, color, scale);
-    cursor += textAdvance(*text) * scale;
-    ++text;
+  while (text && *text) {
+    const auto glyph = micro_radar::text::nextGlyph(text);
+    if (glyph.base != ' ') drawChar(cursor, y, glyph, color, scale);
+    cursor += textAdvance(static_cast<char>(glyph.base)) * scale;
   }
 }
 
 int textWidth(const char* text, int scale = 1) {
   int w = 0;
   while (text && *text) {
-    w += textAdvance(*text) * scale;
-    ++text;
+    const auto glyph = micro_radar::text::nextGlyph(text);
+    w += textAdvance(static_cast<char>(glyph.base)) * scale;
   }
   return w;
 }
@@ -1282,8 +1292,8 @@ int textWidth(const char* text, int scale = 1) {
 int textWidthPercent(const char* text, uint8_t scalePercent) {
   int w = 0;
   while (text && *text) {
-    w += max(3, (textAdvance(*text) * static_cast<int>(scalePercent) + 50) / 100);
-    ++text;
+    const auto glyph = micro_radar::text::nextGlyph(text);
+    w += max(3, (textAdvance(static_cast<char>(glyph.base)) * static_cast<int>(scalePercent) + 50) / 100);
   }
   return w;
 }
@@ -1293,14 +1303,17 @@ void drawTextSoft(int x, int y, const char* value, uint16_t color, int scale = 1
   drawText(x, y, value, color, scale);
 }
 
-void drawCharPercent(int x, int y, char c, uint16_t color, uint8_t scalePercent) {
+void drawCharPercent(int x, int y, micro_radar::text::Glyph glyph, uint16_t color, uint8_t scalePercent) {
+  const char c = static_cast<char>(glyph.base);
   const int glyphW = glyphPixelWidth(c);
   const int sx = max(1, (glyphW * static_cast<int>(scalePercent) + 50) / 100);
   const int sy = max(1, (7 * static_cast<int>(scalePercent) + 50) / 100);
   const uint8_t style = displayState().fontStyle > 2 ? 0 : displayState().fontStyle;
-  for (int yy = 0; yy < sy; ++yy) {
-    const int srcRow = min(6, yy * 7 / sy);
-    const uint8_t bits = styledGlyphRow(c, srcRow);
+  const int accentTop = glyph.accent != micro_radar::text::None && glyph.accent != micro_radar::text::Cedilla ? (3 * sy + 6) / 7 : 0;
+  const int accentBottom = glyph.accent == micro_radar::text::Cedilla ? (2 * sy + 6) / 7 : 0;
+  for (int yy = -accentTop; yy < sy + accentBottom; ++yy) {
+    const int srcRow = yy < 0 ? -((-yy * 7 + sy - 1) / sy) : yy * 7 / sy;
+    const uint8_t bits = srcRow >= 0 && srcRow < 7 ? styledGlyphRow(c, srcRow) : micro_radar::text::accentRow(glyph.accent, srcRow);
     for (int xx = 0; xx < sx; ++xx) {
       const int srcCol = min(4, xx * 5 / sx);
       if (bits & (1 << (4 - srcCol))) {
@@ -1316,10 +1329,10 @@ void drawCharPercent(int x, int y, char c, uint16_t color, uint8_t scalePercent)
 
 void drawTextPercent(int x, int y, const char* text, uint16_t color, uint8_t scalePercent) {
   int cursor = x;
-  while (*text) {
-    if (*text != ' ') drawCharPercent(cursor, y, *text, color, scalePercent);
-    cursor += max(3, (textAdvance(*text) * static_cast<int>(scalePercent) + 50) / 100);
-    ++text;
+  while (text && *text) {
+    const auto glyph = micro_radar::text::nextGlyph(text);
+    if (glyph.base != ' ') drawCharPercent(cursor, y, glyph, color, scalePercent);
+    cursor += max(3, (textAdvance(static_cast<char>(glyph.base)) * static_cast<int>(scalePercent) + 50) / 100);
   }
 }
 
@@ -1499,14 +1512,85 @@ void drawCenteredTextOffset(int y, const char* textValue, uint16_t color, int sc
   drawTextSoft(max(8, 240 - w / 2 + xOffset), y, textValue, color, scale);
 }
 
-void drawDetailRow(int y, const char* label, const char* value, uint16_t labelColor, uint16_t valueColor) {
+constexpr int kDetailValueLeft = 200;
+constexpr int kDetailValueRight = 418;
+constexpr int kDetailScrollRows[] = {128, 164};
+struct DetailScroll {
+  uint32_t key = 0;
+  uint32_t startedMs = 0;
+  int offset = 0;
+};
+DetailScroll detail_scroll[2];
+
+const MicroRadarDisplayAircraft* selectedDetailAircraft() {
+  for (uint16_t i = 0; i < displayState().aircraftRendered && i < MICRO_RADAR_MAX_DISPLAY_AIRCRAFT; ++i) {
+    if (displayState().aircraft[i].selected) return &displayState().aircraft[i];
+  }
+  return nullptr;
+}
+
+const char* detailAirline(const MicroRadarDisplayAircraft& selected) {
+  if (selected.airline[0]) return selected.airline;
+  if (selected.operatorName[0]) return selected.operatorName;
+  if (selected.routeLookupState == micro_radar::RouteLookupState::Ready) return "NOT REPORTED";
+  return micro_radar::routeLookupLabel(selected.routeLookupState, selected.routeLookupChangedMs,
+                                      millis(), displayState().wifiConnected, selected.routeCallsignValid);
+}
+
+const char* detailScrollValue(const MicroRadarDisplayAircraft& selected, int row) {
+  return row == 0 ? detailAirline(selected) : selected.modelName[0] ? selected.modelName : selected.typeCode;
+}
+
+uint8_t updateDetailScroll(bool reset) {
+  const auto* selected = selectedDetailAircraft();
+  uint8_t changed = 0;
+  const uint32_t now = millis();
+  for (int row = 0; row < 2; ++row) {
+    auto& scroll = detail_scroll[row];
+    const char* value = selected ? detailScrollValue(*selected, row) : "";
+    uint32_t key = hashBytes(2166136261UL, value, strlen(value));
+    if (selected) key = hashBytes(key, selected->icao, sizeof(selected->icao));
+    key = hashByte(key, displayState().fontStyle);
+    if (reset || key != scroll.key) { scroll.key = key; scroll.startedMs = now; }
+    const int overflow = max(0, textWidth(value, 2) + 1 - (kDetailValueRight - kDetailValueLeft));
+    int offset = 0;
+    if (overflow) {
+      // Millisecond-based motion is independent of frame rate. Pause at both
+      // ends, then return at the same 36 pixels/second without a wrap jump.
+      constexpr uint32_t pauseMs = 1200;
+      const uint32_t travelMs = (overflow * 1000UL + 35) / 36;
+      const uint32_t phase = (now - scroll.startedMs) % (2 * (pauseMs + travelMs));
+      if (phase < pauseMs) offset = 0;
+      else if (phase < pauseMs + travelMs) offset = (phase - pauseMs) * overflow / travelMs;
+      else if (phase < 2 * pauseMs + travelMs) offset = overflow;
+      else offset = overflow - (phase - 2 * pauseMs - travelMs) * overflow / travelMs;
+    }
+    if (offset != scroll.offset) changed |= 1 << row;
+    scroll.offset = offset;
+  }
+  return changed;
+}
+
+void drawDetailValue(int y, const char* value, uint16_t color, int offset) {
+  if (!value || !value[0]) value = "-";
+  for (int shadow = 1; shadow >= 0; --shadow) {
+    const char* cursor = value;
+    int x = kDetailValueLeft - offset + shadow;
+    while (*cursor && x < kDetailValueRight) {
+      const auto glyph = micro_radar::text::nextGlyph(cursor);
+      if (x + 10 > kDetailValueLeft) {
+        drawChar(x, y + shadow, glyph, shadow ? rgb565(0, 0, 0) : color, 2,
+                 kDetailValueLeft, kDetailValueRight);
+      }
+      x += textAdvance(static_cast<char>(glyph.base)) * 2;
+    }
+  }
+}
+
+void drawDetailRow(int y, const char* label, const char* value, uint16_t labelColor, uint16_t valueColor, int offset = 0) {
   constexpr int kScale = 2;
   drawTextSoft(72, y, label, labelColor, kScale);
-  if (value && value[0] != '\0') {
-    drawTextSoft(200, y, value, valueColor, kScale);
-  } else {
-    drawTextSoft(200, y, "-", valueColor, kScale);
-  }
+  drawDetailValue(y, value, valueColor, offset);
 }
 
 void drawDetailMetricBox(int x, int y, int w, const char* label, const char* value, uint16_t accent, uint16_t valueColor) {
@@ -1538,13 +1622,7 @@ void drawAircraftDetailPage() {
   for (int r = kScopeEdgeRadius - 10; r <= kScopeEdgeRadius; r += 5) drawCircleAlpha(240, 240, r, accent, r == kScopeEdgeRadius ? 135 : 35);
   drawCircleAlpha(240, 240, 176, detail, 22);
   drawCircleAlpha(240, 240, 118, detail, 18);
-  const MicroRadarDisplayAircraft* selected = nullptr;
-  for (uint16_t i = 0; i < displayState().aircraftRendered && i < MICRO_RADAR_MAX_DISPLAY_AIRCRAFT; ++i) {
-    if (displayState().aircraft[i].selected) {
-      selected = &displayState().aircraft[i];
-      break;
-    }
-  }
+  const auto* selected = selectedDetailAircraft();
   if (!selected) {
     drawCenteredText(190, "NO AIRCRAFT SELECTED", muted, 1);
   } else {
@@ -1557,19 +1635,12 @@ void drawAircraftDetailPage() {
     char speed[18] = {};
     char heading[18] = {};
     char squawk[18] = {};
-    char airline[22] = {};
     char route[24] = {};
     char identity[32] = {};
     if (selected->altitudeFt > 0) snprintf(altitude, sizeof(altitude), "FL%ld", static_cast<long>(selected->altitudeFt / 100));
     if (selected->speedKt > 0) snprintf(speed, sizeof(speed), "%u KT", static_cast<unsigned>(selected->speedKt));
     snprintf(heading, sizeof(heading), "%d DEG", static_cast<int>(selected->headingDeg));
     if (selected->squawk[0] != '\0') snprintf(squawk, sizeof(squawk), "%s", selected->squawk);
-    if (selected->airline[0] != '\0' || selected->operatorName[0] != '\0') {
-      snprintf(airline, sizeof(airline), "%s", selected->airline[0] ? selected->airline : selected->operatorName);
-    } else {
-      const char* label=micro_radar::routeLookupLabel(selected->routeLookupState,selected->routeLookupChangedMs,millis(),displayState().wifiConnected,selected->routeCallsignValid);
-      snprintf(airline,sizeof(airline),"%s",selected->routeLookupState==micro_radar::RouteLookupState::Ready ? "NOT REPORTED" : label);
-    }
     if (selected->routeOrigin[0] != '\0' || selected->routeDestination[0] != '\0') {
       snprintf(route, sizeof(route), "%s > %s", selected->routeOrigin[0] ? selected->routeOrigin : "?", selected->routeDestination[0] ? selected->routeDestination : "?");
     } else {
@@ -1578,8 +1649,11 @@ void drawAircraftDetailPage() {
     snprintf(identity, sizeof(identity), "%s", selected->registration[0] ? selected->registration : selected->icao);
 
     drawLineAlpha(72, 104, 408, 104, activeAccent, 105);
-    drawDetailRow(128, "AIRLINE", airline, detail, valueColor);
-    drawDetailRow(164, "MODEL", selected->modelName[0] ? selected->modelName : selected->typeCode, detail, valueColor);
+    // Keep a clean backdrop for the two animated value strips. The radar
+    // invalidates its static cache when leaving this page.
+    if (static_framebuffer) memcpy(static_framebuffer, framebuffer, kWidth * kHeight * sizeof(uint16_t));
+    drawDetailRow(128, "AIRLINE", detailAirline(*selected), detail, valueColor, detail_scroll[0].offset);
+    drawDetailRow(164, "MODEL", detailScrollValue(*selected, 1), detail, valueColor, detail_scroll[1].offset);
     drawDetailRow(200, "ROUTE", route, detail, valueColor);
     drawDetailRow(236, "ID", identity, detail, valueColor);
     drawDetailRow(272, "ALT", altitude, detail, valueColor);
@@ -1908,13 +1982,26 @@ void drawFrame() {
   }
   if (displayState().detailOpen) {
     const uint32_t currentDetailHash = detailLayerHash();
+    const uint8_t scrollChanged = updateDetailScroll(!detail_cache_valid);
     applyBacklightBrightness(displayState().brightness ? displayState().brightness : 255);
-    if (!detail_cache_valid || detail_cache_hash != currentDetailHash) {
+    if (!detail_cache_valid || detail_cache_hash != currentDetailHash || (scrollChanged && !static_framebuffer)) {
       drawAircraftDetailPage();
       setOutputBrightness(displayState().brightness ? displayState().brightness : 255);
       flushFullFrame();
       detail_cache_hash = currentDetailHash;
       detail_cache_valid = true;
+    } else if (scrollChanged) {
+      const auto* selected = selectedDetailAircraft();
+      for (int row = 0; selected && row < 2; ++row) {
+        if (!(scrollChanged & (1 << row))) continue;
+        DirtyRect dirty;
+        includeRect(&dirty, kDetailValueLeft, kDetailScrollRows[row] - 6,
+                    kDetailValueRight, kDetailScrollRows[row] + 19);
+        restoreRectFromCache(dirty, static_framebuffer);
+        drawDetailValue(kDetailScrollRows[row], detailScrollValue(*selected, row),
+                        rgb888To565(displayState().labelColor), detail_scroll[row].offset);
+        flushRect(dirty);
+      }
     }
     previous_dynamic_rect_valid = false;
     scene_cache_valid = false;

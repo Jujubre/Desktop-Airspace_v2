@@ -339,6 +339,169 @@ int main(int argc, char** argv) {
         assert(ink>=12);
       }
     }
+  } else if (scenario == "utf8_text") {
+    using namespace micro_radar::text;
+    char copied[8] = {};
+    copy(copied, sizeof(copied), u8"QUÉBEC");
+    assert(std::string(copied) == u8"QUÉBEC");
+    char tiny[3] = {};
+    copy(tiny, sizeof(tiny), u8"QÉ");
+    assert(std::string(tiny) == "Q"); // Never leave half an accented letter.
+    for (uint8_t style = 0; style < 3; ++style) {
+      display_state.fontStyle = style;
+      assert(textWidth(u8"QUÉBEC", 2) == textWidth("QUEBEC", 2));
+      assert(textWidth(u8"QUE\u0301BEC", 2) == textWidth(u8"QUÉBEC", 2));
+      assert(textWidthPercent(u8"QUÉBEC", 150) == textWidthPercent("QUEBEC", 150));
+      for (const char* accented : {u8"É", u8"È", u8"Ê", u8"Ë", u8"À", u8"Â", u8"Ç", u8"Î", u8"Ï", u8"Ô", u8"Ù", u8"Û", u8"Ü", u8"é"}) {
+        std::fill(framebuffer, framebuffer + 480 * 480, 0);
+        drawText(100, 100, accented, 0xFFFF, 2);
+        unsigned body = 0, accent = 0;
+        for (int y = 94; y < 118; ++y) for (int x = 100; x < 110; ++x) {
+          if (framebuffer[y * 480 + x]) {
+            if (y < 100 || y >= 114) ++accent; else ++body;
+          }
+        }
+        assert(body > 0 && accent > 0);
+      }
+      std::fill(framebuffer, framebuffer + 480 * 480, 0);
+      drawText(100, 100, u8"QUÉBEC", 0xFFFF, 2);
+      const std::vector<uint16_t> composed(framebuffer, framebuffer + 480 * 480);
+      std::fill(framebuffer, framebuffer + 480 * 480, 0);
+      drawText(100, 100, u8"QUE\u0301BEC", 0xFFFF, 2);
+      assert(std::equal(composed.begin(), composed.end(), framebuffer));
+      for (uint8_t scale : {100, 150, 220}) {
+        std::fill(framebuffer, framebuffer + 480 * 480, 0);
+        drawTextPercent(100, 100, u8"É", 0xFFFF, scale);
+        unsigned accent = 0;
+        for (int y = 90; y < 100; ++y) for (int x = 100; x < 120; ++x)
+          accent += framebuffer[y * 480 + x] != 0;
+        assert(accent > 0);
+      }
+    }
+    for (const char* malformed : {"\xC3", "\xF0\x9F", "\x80", "\xE0\x80\x80"}) {
+      const char* cursor = malformed;
+      while (*cursor) assert(next(cursor) == '?');
+    }
+  } else if (scenario == "detail_scroll") {
+    aircraft(1);
+    auto& ac = display_state.aircraft[0];
+    ac.selected = true;
+    strcpy(ac.icao, "ABC123");
+    strcpy(ac.airline, u8"TRANSPORT AÉRIEN DU QUÉBEC INTERNATIONAL");
+    strcpy(ac.modelName, "DE HAVILLAND CANADA DHC-8-402 DASH 8 Q400");
+    display_state.detailOpen = true;
+    const auto saveDetail = [&](const char* name) {
+      if (argc < 3) return;
+      std::ofstream output(std::string(argv[2]) + "/" + name, std::ios::binary);
+      output << "P6\n480 480\n255\n";
+      for (uint16_t pixel : hostScreen) {
+        const char rgb[] = {static_cast<char>(((pixel >> 11) & 31) * 255 / 31),
+                           static_cast<char>(((pixel >> 5) & 63) * 255 / 63), static_cast<char>((pixel & 31) * 255 / 31)};
+        output.write(rgb, 3);
+      }
+    };
+    for (uint8_t rotation = 0; rotation < 4; ++rotation) for (bool pwm : {true, false}) {
+      strcpy(ac.icao, "ABC123");
+      display_state.displayRotation = rotation;
+      backlight_pwm_ready = pwm;
+      display_state.brightness = pwm ? 240 : 80;
+      detail_cache_valid = false;
+      fakeNow = 100;
+      drawFrame();
+      const auto initial = hostScreen;
+      if (!rotation && pwm) saveDetail("detail-start.ppm");
+      const uint32_t full = full_flushes;
+      fakeNow += 1000;
+      drawFrame();
+      assert(hostScreen == initial && full_flushes == full);
+      fakeNow += 400;
+      drawFrame();
+      assert(detail_scroll[0].offset > 0 && detail_scroll[1].offset > 0);
+      assert(hostScreen != initial && full_flushes == full);
+      if (!rotation && pwm) saveDetail("detail-scrolling.ppm");
+      const auto partial = hostScreen;
+      drawAircraftDetailPage();
+      flushFullFrame();
+      assert(hostScreen == partial); // Partial restore matches a fresh page.
+      const auto startMs = detail_scroll[0].startedMs;
+      ac.altitudeFt += 100;
+      fakeNow += 100;
+      drawFrame();
+      assert(detail_scroll[0].startedMs == startMs); // Live telemetry cannot restart it.
+      const int overflow = textWidth(ac.airline, 2) + 1 - (kDetailValueRight - kDetailValueLeft);
+      const uint32_t travel = (overflow * 1000UL + 35) / 36;
+      fakeNow = startMs + 1200 + travel + 500;
+      drawFrame();
+      assert(detail_scroll[0].offset == overflow); // Entire suffix is visible.
+      if (!rotation && pwm) saveDetail("detail-end.ppm");
+      fakeNow = startMs + 2 * (1200 + travel);
+      drawFrame();
+      assert(detail_scroll[0].offset == 0);
+      strcpy(ac.icao, "DEF456");
+      drawFrame();
+      assert(detail_scroll[0].startedMs == fakeNow && detail_scroll[0].offset == 0);
+      display_state.setupOpen = true; drawFrame();
+      fakeNow += 5000;
+      display_state.setupOpen = false; drawFrame();
+      assert(detail_scroll[0].offset == 0 && detail_scroll[0].startedMs == fakeNow);
+      // All changed pixels remain inside the two value strips, including accents.
+      const auto before = hostScreen;
+      fakeNow += 1500; drawFrame();
+      for (int y = 0; y < 480; ++y) for (int x = 0; x < 480; ++x) {
+        int px = x, py = y;
+        if (rotation == 1) { px = 479 - y; py = x; }
+        if (rotation == 2) { px = 479 - x; py = 479 - y; }
+        if (rotation == 3) { px = y; py = 479 - x; }
+        const bool strip = x >= 200 && x < 418 && ((y >= 122 && y < 147) || (y >= 158 && y < 183));
+        if (!strip) assert(before[py * 480 + px] == hostScreen[py * 480 + px]);
+      }
+    }
+    strcpy(ac.airline, u8"AIR QUÉBEC");
+    strcpy(ac.modelName, "A320");
+    drawFrame();
+    saveDetail("detail-short.ppm");
+    const auto shortText = hostScreen;
+    const uint32_t full = full_flushes, partial = partial_flushes;
+    fakeNow += 20000; drawFrame();
+    assert(hostScreen == shortText && full_flushes == full && partial_flushes == partial);
+    // Longer values survive the display bridge, beyond the former 21/23-byte limits.
+    assert(sizeof(ac.airline) >= 128 && sizeof(ac.modelName) >= 128);
+  } else if (scenario == "model_scroll") {
+    aircraft(1);
+    auto& ac = display_state.aircraft[0];
+    ac.selected = true;
+    strcpy(ac.icao, "ABC123");
+    strcpy(ac.airline, "PRIVATE");
+    strcpy(ac.modelName, "BEECHCRAFT SUPER KING AIR 350");
+    display_state.detailOpen = true;
+    for (uint8_t style = 0; style < 3; ++style) {
+      display_state.fontStyle = style;
+      detail_cache_valid = false;
+      fakeNow = 100;
+      drawFrame();
+      const auto initial = hostScreen;
+      const uint32_t full = full_flushes;
+      for (int frame = 1; frame <= 120; ++frame) {
+        fakeNow = 100 + frame * 20;
+        if (frame % 5 == 0) ++ac.x; // Production state refresh at 100 ms.
+        drawFrame();
+      }
+      assert(detail_scroll[0].offset == 0);
+      assert(detail_scroll[1].offset > 0);
+      assert(hostScreen != initial);
+      for (int y = 122; y < 147; ++y) for (int x = 0; x < 480; ++x)
+        assert(initial[y * 480 + x] == hostScreen[y * 480 + x]);
+      const int overflow = textWidth(ac.modelName, 2) + 1 - (kDetailValueRight - kDetailValueLeft);
+      assert(overflow > 0);
+      const uint32_t travelMs = (overflow * 1000UL + 35) / 36;
+      fakeNow = 100 + 1200 + travelMs + 500;
+      drawFrame();
+      assert(detail_scroll[1].offset == overflow);
+      const auto end = hostScreen;
+      drawAircraftDetailPage(); flushFullFrame();
+      assert(hostScreen == end);
+      assert(full_flushes > full); // Only the explicit fresh-page comparison flushes fully.
+    }
   } else if (scenario == "pinch_overlay") {
     aircraft(48);
     sweep_angle=35;

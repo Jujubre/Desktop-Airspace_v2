@@ -1,4 +1,5 @@
 #include "ui/RadarUi.h"
+#include "text/Utf8.h"
 #include "ui/TouchGesture.h"
 #include "weather/WeatherFormat.h"
 #include "weather/WeatherTime.h"
@@ -188,11 +189,7 @@ void copyLabel(char* out, const String& value) {
 }
 
 void copyText(char* out, size_t outSize, const String& value) {
-  if (!out || outSize == 0) return;
-  size_t n = value.length();
-  if (n > outSize - 1) n = outSize - 1;
-  for (size_t i = 0; i < n; ++i) out[i] = value[i];
-  out[n] = '\0';
+  text::copy(out, outSize, value.c_str());
 }
 
 bool isEmergencyAircraft(const Aircraft& aircraft) {

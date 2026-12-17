@@ -19,9 +19,9 @@ struct MicroRadarDisplayAircraft {
   char icao[7];
   char registration[11];
   char typeCode[8];
-  char airline[22];
-  char operatorName[22];
-  char modelName[24];
+  char airline[128];
+  char operatorName[128];
+  char modelName[128];
   char routeOrigin[8];
   char routeDestination[8];
   bool routeCallsignValid;
