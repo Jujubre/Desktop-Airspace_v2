@@ -385,8 +385,21 @@ void MapPackageManager::setRefreshing(bool refreshing) { refreshing_ = refreshin
 size_t MapPackageManager::pointCount() const { return points_.size(); }
 
 bool MapPackageManager::refreshAirportPointsForLocation(double centerLat, double centerLon, uint16_t radiusNm, const String& geoapifyApiKey) {
-  fetchGeoapifyAirports(centerLat, centerLon, radiusNm, geoapifyApiKey);
-  return !points_.empty();
+  if (rasterFetchMutex_) xSemaphoreTake(rasterFetchMutex_,portMAX_DELAY);
+  std::vector<MapPoint> pendingPoints;
+  const bool ok = fetchGeoapifyAirports(centerLat, centerLon, radiusNm, geoapifyApiKey, &pendingPoints);
+  if (ok) {
+    lockRaster();
+    const bool changed = points_.size() != pendingPoints.size() ||
+      !std::equal(points_.begin(),points_.end(),pendingPoints.begin(),[](const MapPoint& a,const MapPoint& b) {
+        return a.code==b.code && a.kind==b.kind && a.location.lat==b.location.lat && a.location.lon==b.location.lon;
+      });
+    if (changed) { points_.swap(pendingPoints); ++visualRevision_; }
+    unlockRaster();
+    if (changed) saveRasterCache();
+  }
+  if (rasterFetchMutex_) xSemaphoreGive(rasterFetchMutex_);
+  return ok;
 }
 
 bool MapPackageManager::isCurrentForLocation(double centerLat, double centerLon, uint16_t radiusNm) const {
@@ -570,7 +583,13 @@ bool MapPackageManager::fetchStaticRasterMap(double centerLat, double centerLon,
   }
   free(rgb);
   const uint32_t decodedHash=fnv1a(decoded,kStaticMapWidth*kStaticMapHeight);
+  // Keep the published image and airport overlay intact while preparing both.
+  // The renderer receives one complete revision, never an empty/interim overlay.
+  std::vector<MapPoint> pendingPoints;
+  const bool airportsReady = fetchGeoapifyAirports(centerLat, centerLon, radiusNm, geoapifyApiKey, &pendingPoints);
   lockRaster();
+  if (airportsReady) points_.swap(pendingPoints);
+  else if (fabs(centerLat-activeCenterLat_)>0.000001 || fabs(centerLon-activeCenterLon_)>0.000001) points_.clear();
   rasterBackBuffer_=rasterBackground_;
   rasterBackground_=decoded;
   rasterHash_=decodedHash;
@@ -584,21 +603,23 @@ bool MapPackageManager::fetchStaticRasterMap(double centerLat, double centerLon,
   activeCenterLon_ = centerLon;
   activeRadiusNm_ = radiusNm;
   activeStyle_ = style;
-  unlockRaster();
-  fetchGeoapifyAirports(centerLat, centerLon, radiusNm, geoapifyApiKey);
   packageId_ = "geoapify-static";
   version_ = "1";
   attribution_ = "Map image Geoapify; map data OpenStreetMap contributors";
   status_ = "active static map: Geoapify PNG " + String(kStaticMapWidth) + "x" + String(kStaticMapHeight) + " " + styleParam +
             ", airports=" + String(points_.size());
+  ++visualRevision_;
+  Serial.printf("Map published: revision=%lu range=%u airports=%u\n",static_cast<unsigned long>(visualRevision_),radiusNm,static_cast<unsigned>(points_.size()));
+  unlockRaster();
   Serial.println("Map save: " + status_);
   saveRasterCache();
   return true;
 }
 
-void MapPackageManager::fetchGeoapifyAirports(double centerLat, double centerLon, uint16_t radiusNm, const String& geoapifyApiKey) {
-  points_.clear();
-  if (geoapifyApiKey.isEmpty()) return;
+bool MapPackageManager::fetchGeoapifyAirports(double centerLat, double centerLon, uint16_t radiusNm, const String& geoapifyApiKey, std::vector<MapPoint>* result) {
+  auto& points = *result;
+  points.clear();
+  if (geoapifyApiKey.isEmpty()) return false;
   const uint32_t radiusMeters = max<uint32_t>(8000, static_cast<uint32_t>(radiusNm) * 1852UL);
   String url = "https://api.geoapify.com/v2/places?categories=airport,airport.international,airport.private,airport.military";
   url += "&filter=circle:" + String(centerLon, 6) + "," + String(centerLat, 6) + "," + String(radiusMeters);
@@ -613,7 +634,7 @@ void MapPackageManager::fetchGeoapifyAirports(double centerLat, double centerLon
     delete http;
     delete client;
     Serial.println("Airport points skipped: no HTTP memory");
-    return;
+    return false;
   }
   client->setInsecure();
   client->setHandshakeTimeout(5);
@@ -625,7 +646,7 @@ void MapPackageManager::fetchGeoapifyAirports(double centerLat, double centerLon
     delete http;
     delete client;
     Serial.println("Airport points skipped: http begin");
-    return;
+    return false;
   }
   http->addHeader("Accept", "application/json");
   http->addHeader("Accept-Encoding", "identity");
@@ -639,7 +660,7 @@ void MapPackageManager::fetchGeoapifyAirports(double centerLat, double centerLon
   delete client;
   if (code != 200 || !readOk || payload.isEmpty()) {
     Serial.printf("Airport points skipped: HTTP %d read=%s bytes=%u\n", code, readOk ? "ok" : "failed", static_cast<unsigned>(payload.length()));
-    return;
+    return false;
   }
   const size_t rawPayloadLength = payload.length();
   if (!decodeChunkedTextPayload(&payload)) {
@@ -647,7 +668,7 @@ void MapPackageManager::fetchGeoapifyAirports(double centerLat, double centerLon
     head.replace("\r", " ");
     head.replace("\n", " ");
     Serial.printf("Airport points skipped: chunk decode failed rawBytes=%u head=%s\n", static_cast<unsigned>(rawPayloadLength), head.c_str());
-    return;
+    return false;
   }
   if (payload.length() != rawPayloadLength) {
     Serial.printf("Airport points dechunked: raw=%u json=%u\n", static_cast<unsigned>(rawPayloadLength), static_cast<unsigned>(payload.length()));
@@ -661,17 +682,17 @@ void MapPackageManager::fetchGeoapifyAirports(double centerLat, double centerLon
     head.replace("\n", " ");
     Serial.printf("Airport points skipped: JSON parse failed err=%s bytes=%u head=%s\n", parseError.c_str(),
                   static_cast<unsigned>(payload.length()), head.c_str());
-    return;
+    return false;
   }
   JsonArray features = doc["features"].as<JsonArray>();
   Serial.printf("Airport points parse: features=%u\n", static_cast<unsigned>(features.size()));
-  points_.reserve(min(static_cast<size_t>(kMaxFetchedAirportPoints), features.size()));
+  points.reserve(min(static_cast<size_t>(kMaxFetchedAirportPoints), features.size()));
   uint16_t rejectedNoCode = 0;
   uint16_t rejectedBadCoord = 0;
   uint16_t rejectedDuplicate = 0;
   uint16_t rejectedExcluded = 0;
   for (JsonObject feature : features) {
-    if (points_.size() >= kMaxFetchedAirportPoints) break;
+    if (points.size() >= kMaxFetchedAirportPoints) break;
     JsonObject props = feature["properties"];
     String codeText = props["airport"]["icao"] | "";
     if (codeText.isEmpty()) codeText = props["datasource"]["raw"]["icao"] | "";
@@ -696,7 +717,7 @@ void MapPackageManager::fetchGeoapifyAirports(double centerLat, double centerLon
     }
 
     bool duplicate = false;
-    for (const MapPoint& existing : points_) {
+    for (const MapPoint& existing : points) {
       if (existing.code == codeText) {
         duplicate = true;
         break;
@@ -706,20 +727,21 @@ void MapPackageManager::fetchGeoapifyAirports(double centerLat, double centerLon
       ++rejectedDuplicate;
       continue;
     }
-    points_.push_back({{lat, lon}, kMapAirport, codeText});
+    points.push_back({{lat, lon}, kMapAirport, codeText});
     Serial.printf("  airport %s lat=%.6f lon=%.6f dist=%.1fNM\n", codeText.c_str(), lat, lon, geo::distanceNm({centerLat, centerLon}, {lat, lon}));
   }
-  Serial.printf("Airport points: accepted=%u rejected noCode=%u badCoord=%u duplicate=%u excluded=%u\n", static_cast<unsigned>(points_.size()),
+  Serial.printf("Airport points: accepted=%u rejected noCode=%u badCoord=%u duplicate=%u excluded=%u\n", static_cast<unsigned>(points.size()),
                 static_cast<unsigned>(rejectedNoCode), static_cast<unsigned>(rejectedBadCoord),
                 static_cast<unsigned>(rejectedDuplicate), static_cast<unsigned>(rejectedExcluded));
-  if (points_.empty() && inEastMed(centerLat, centerLon)) {
+  if (points.empty() && inEastMed(centerLat, centerLon)) {
     for (const auto& point : kEastMedAirports) {
       if (geo::distanceNm({centerLat, centerLon}, point.location) <= radiusNm && !isExcludedAirportCode(point.code)) {
-        points_.push_back(point);
+        points.push_back(point);
       }
     }
-    Serial.printf("Airport points fallback seed: %u\n", static_cast<unsigned>(points_.size()));
+    Serial.printf("Airport points fallback seed: %u\n", static_cast<unsigned>(points.size()));
   }
+  return true;
 }
 
 bool MapPackageManager::ensureLocalSeedForLocation(double centerLat, double centerLon, uint16_t radiusNm) {
@@ -779,7 +801,11 @@ bool MapPackageManager::saveActivePackage(double centerLat, double centerLon, ui
 }
 
 String MapPackageManager::statusJson() const {
+  MapRasterReadGuard guard(this);
   JsonDocument doc;
+  doc["visualRevision"] = visualRevision_;
+  doc["refreshing"] = refreshing_;
+  doc["rasterHash"] = rasterHash_;
   doc["active"] = active_;
   doc["status"] = status_;
   doc["packageId"] = packageId_;
@@ -911,6 +937,7 @@ bool MapPackageManager::loadRasterCache() {
   version_ = "1";
   attribution_ = "Map image Geoapify; map data OpenStreetMap contributors";
   status_ = "active static map: local cache";
+  ++visualRevision_;
   Serial.printf("Map cache: restored in %lu ms, airports=%u\n", static_cast<unsigned long>(millis() - start), header.pointCount);
   return true;
 }
@@ -941,8 +968,9 @@ bool MapPackageManager::saveRasterCache() {
   }
   File file = LittleFS.open(kRasterCacheTemp, "w");
   if (!file) return false;
-  const bool written = file.write(reinterpret_cast<const uint8_t*>(&header), sizeof(header)) == sizeof(header) &&
-                       file.write(reinterpret_cast<const uint8_t*>(rasterBackground_), bytes) == bytes;
+  const auto pause = []{vTaskDelay(1);};
+  const bool written = map_cache::writeCooperatively(file, &header, sizeof(header), pause) &&
+                       map_cache::writeCooperatively(file, rasterBackground_, bytes, pause);
   file.flush(); file.close();
   if (!written || !LittleFS.rename(kRasterCacheTemp, kRasterCachePath)) {
     LittleFS.remove(kRasterCacheTemp);

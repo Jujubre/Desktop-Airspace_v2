@@ -28,7 +28,7 @@ constexpr int kHeight = 480;
 constexpr int kScopeRadius = 236;
 constexpr int kScopeEdgeRadius = 235;
 constexpr int kProjectionRadius = 232;
-constexpr const char* kRendererRevision = "layered-r33-rgb-stability";
+constexpr const char* kRendererRevision = "layered-r34-map-publish";
 
 #ifndef MICRO_RADAR_NATIVE_RENDER
 constexpr gpio_num_t kSpiCs = GPIO_NUM_42;

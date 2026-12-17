@@ -351,6 +351,7 @@ bool RadarUi::begin(RadarEngine* radar, ConfigManager* config, MapPackageManager
 void RadarUi::tick() {
   static uint32_t lastSmokeFrameMs = 0;
   static uint32_t lastStateMs = 0;
+  static uint32_t lastStateMapRevision = 0, cachedMapRevision = 0;
   static uint32_t lastTouchDiagMs = 0;
   static double cachedMapLat = 999.0;
   static double cachedMapLon = 999.0;
@@ -387,11 +388,14 @@ void RadarUi::tick() {
     lastSmokeFrameMs = now;
     static MicroRadarDisplayState state;
     MapRasterReadGuard rasterGuard(maps_);
+    const uint32_t mapRevision = maps_ ? maps_->visualRevision() : 0;
     const bool updateState = forceStateRefresh_ || lastStateMs == 0 || now - lastStateMs >= kAircraftStateMs ||
+                             mapRevision != lastStateMapRevision ||
                              state.detailOpen != detailOpen_ || state.setupOpen != setupOpen_ || state.weatherOpen != weatherOpen_ || state.briefingOpen != briefingOpen_;
     if (radar_ && updateState) {
       const uint32_t preparationStartUs = micros();
       lastStateMs = now;
+      lastStateMapRevision = mapRevision;
       forceStateRefresh_ = false;
       radar_->animate(now, MICRO_RADAR_MAX_DISPLAY_AIRCRAFT);
       memset(&state, 0, sizeof(state));
@@ -480,11 +484,12 @@ void RadarUi::tick() {
       rasterStyle=cfg.mapStyle;
       state.mapBrightness = cfg.mapBrightness;
       if (maps_ && cfg.mapEnabled) {
-        const bool mapScopeChanged = fabs(cfg.homeLat - cachedMapLat) > 0.000001 || fabs(cfg.homeLon - cachedMapLon) > 0.000001 ||
+        const bool mapScopeChanged = mapRevision != cachedMapRevision || fabs(cfg.homeLat - cachedMapLat) > 0.000001 || fabs(cfg.homeLon - cachedMapLon) > 0.000001 ||
                                      cfg.rangeNm != cachedMapRange || cfg.mapEnabled != cachedMapEnabled ||
                                      cfg.airportsEnabled != cachedAirportsEnabled;
         if (mapScopeChanged || now - lastMapProjectMs > 1000) {
           lastMapProjectMs = now;
+          cachedMapRevision = mapRevision;
           cachedMapLat = cfg.homeLat;
           cachedMapLon = cfg.homeLon;
           cachedMapRange = cfg.rangeNm;
@@ -607,8 +612,12 @@ void RadarUi::tick() {
       state.rasterBackground=raster.pixels;
       state.rasterBackgroundHash=raster.hash;
       state.rasterRangeNm=raster.rangeNm;
-      state.mapLoading=state.mapEnabled && (maps_->isRefreshing() ||
-        !maps_->isCurrentForLocation(rasterLat,rasterLon,state.rangeNm,rasterStyle));
+      state.mapLoading=state.mapEnabled && !maps_->isCurrentForLocation(rasterLat,rasterLon,state.rangeNm,rasterStyle);
+      static uint32_t lastPresentedMapRevision = 0;
+      if (mapRevision != lastPresentedMapRevision) {
+        lastPresentedMapRevision = mapRevision;
+        Serial.printf("Map presented: revision=%lu range=%u raster=%u airports=%u\n",static_cast<unsigned long>(mapRevision),state.rangeNm,state.rasterRangeNm,state.mapPointCount);
+      }
     }
     state.pinchActive=pinch_.preview();
     state.pinchRangeNm=pinch_.rangeNm();

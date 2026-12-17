@@ -16,6 +16,6 @@ def map_cache_binary(tmp_path_factory):
                     str(firmware / "tests/native/map_cache.cpp"), "-o", str(binary)], check=True)
     return binary
 
-@pytest.mark.parametrize("scenario", ["roundtrip", "corruption", "metadata", "truncated"])
+@pytest.mark.parametrize("scenario", ["cooperative_write", "roundtrip", "corruption", "metadata", "truncated"])
 def test_map_cache(map_cache_binary, scenario):
     subprocess.run([str(map_cache_binary), scenario], check=True)

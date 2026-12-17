@@ -20,7 +20,26 @@ int main(int argc, char** argv) {
   for (size_t i = 0; i < pixels.size(); ++i) pixels[i] = static_cast<uint16_t>(i);
   header.checksum = checksum(header, pixels.data());
   const size_t fileSize = sizeof(header) + pixels.size() * sizeof(uint16_t);
-  if (scenario == "roundtrip") {
+  if (scenario == "cooperative_write") {
+    struct Writer {
+      std::vector<uint8_t> bytes;
+      size_t calls=0, failAt=0;
+      size_t write(const uint8_t* data,size_t size) {
+        assert(size<=4096);++calls;
+        if(calls==failAt)return size-1;
+        bytes.insert(bytes.end(),data,data+size);return size;
+      }
+    } writer;
+    size_t pauses=0;const auto pause=[&]{++pauses;};
+    assert(writeCooperatively(writer,&header,sizeof(header),pause));
+    assert(writeCooperatively(writer,pixels.data(),pixels.size()*sizeof(uint16_t),pause));
+    assert(writer.bytes.size()==fileSize&&writer.calls==pauses&&pauses>100);
+    assert(!memcmp(writer.bytes.data(),&header,sizeof(header)));
+    assert(!memcmp(writer.bytes.data()+sizeof(header),pixels.data(),pixels.size()*sizeof(uint16_t)));
+    Writer interrupted;interrupted.failAt=3;pauses=0;
+    assert(!writeCooperatively(interrupted,pixels.data(),pixels.size()*sizeof(uint16_t),pause));
+    assert(interrupted.calls==3&&pauses==2&&interrupted.bytes.size()==8192);
+  } else if (scenario == "roundtrip") {
     std::vector<uint8_t> bytes(fileSize);
     memcpy(bytes.data(), &header, sizeof(header));
     memcpy(bytes.data() + sizeof(header), pixels.data(), pixels.size() * sizeof(uint16_t));

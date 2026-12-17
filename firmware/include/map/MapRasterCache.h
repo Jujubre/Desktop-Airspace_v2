@@ -41,4 +41,16 @@ inline bool valid(const Header& h, size_t fileSize) {
   }
   return true;
 }
+template<class Writer, class Pause>
+bool writeCooperatively(Writer& file, const void* data, size_t length, Pause pause) {
+  const auto* bytes = static_cast<const uint8_t*>(data);
+  while (length) {
+    const size_t count = length < 4096 ? length : 4096;
+    if (file.write(bytes, count) != count) return false;
+    bytes += count;
+    length -= count;
+    pause(); // Release the filesystem lock and let async TCP feed its watchdog.
+  }
+  return true;
+}
 } }

@@ -65,6 +65,7 @@ class MapPackageManager {
   bool begin();
   void lockRaster() const;
   void unlockRaster() const;
+  uint32_t visualRevision() const { return visualRevision_; }
   // The caller keeps a raster read guard for the complete render frame.
   MapRasterView rasterForLocation(double lat,double lon,MapStyle style) const;
   bool hasActivePackage() const;
@@ -93,7 +94,7 @@ class MapPackageManager {
   bool saveRasterCache();
   bool saveActivePackage(double centerLat, double centerLon, uint16_t radiusNm);
   bool fetchStaticRasterMap(double centerLat, double centerLon, uint16_t radiusNm, const String& geoapifyApiKey, MapStyle style);
-  void fetchGeoapifyAirports(double centerLat, double centerLon, uint16_t radiusNm, const String& geoapifyApiKey);
+  bool fetchGeoapifyAirports(double centerLat, double centerLon, uint16_t radiusNm, const String& geoapifyApiKey, std::vector<MapPoint>* result);
   void loadEastMedSeedIfApplicable(double centerLat, double centerLon);
 
   bool active_ {false};
@@ -114,6 +115,7 @@ class MapPackageManager {
   uint16_t rasterRangeNm_ {0};
   MapStyle rasterStyle_ {MapStyle::DarkMatter};
   uint32_t rasterHash_ {0};
+  uint32_t visualRevision_ {0};
   volatile bool refreshing_ {false};
   std::vector<MapLineSegment> segments_;
   std::vector<MapPoint> points_;
