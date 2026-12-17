@@ -19,9 +19,9 @@ struct MicroRadarDisplayAircraft {
   char icao[7];
   char registration[11];
   char typeCode[8];
-  char airline[128];
-  char operatorName[128];
-  char modelName[128];
+  char airline[22];
+  char operatorName[22];
+  char modelName[24];
   char routeOrigin[8];
   char routeDestination[8];
   bool routeCallsignValid;
@@ -38,6 +38,16 @@ struct MicroRadarDisplayAircraft {
   bool tracked;
   bool emergencyActive;
 };
+
+// Full text is needed only for the selected aircraft. Keeping these buffers
+// out of all 48 radar rows preserves internal RAM for TLS and map downloads.
+struct MicroRadarDisplayDetails {
+  char icao[7];
+  char airline[128];
+  char operatorName[128];
+  char modelName[128];
+};
+static_assert(sizeof(MicroRadarDisplayAircraft) <= 256, "Radar rows must stay compact for network headroom");
 
 struct MicroRadarDisplaySegment {
   int16_t x0;
@@ -154,6 +164,7 @@ struct MicroRadarDisplayState {
   char setupIp[16];
   uint16_t mapSegmentCount;
   uint8_t mapPointCount;
+  MicroRadarDisplayDetails selectedDetails;
   MicroRadarDisplayAircraft aircraft[MICRO_RADAR_MAX_DISPLAY_AIRCRAFT];
   MicroRadarDisplaySegment mapSegments[MICRO_RADAR_MAX_DISPLAY_MAP_SEGMENTS];
   MicroRadarDisplayMapPoint mapPoints[MICRO_RADAR_MAX_DISPLAY_MAP_POINTS];

@@ -375,16 +375,18 @@ void Application::mapTask() {
         vTaskDelay(pdMS_TO_TICKS(500));
         continue;
       }
-      lastAttemptMs = millis();
-      lastLat = cfg.homeLat;
-      lastLon = cfg.homeLon;
-      lastRange = cfg.rangeNm;
       Serial.printf("Map task: refreshing static map active=%d current=%d\n", maps_.hasActivePackage(), currentMap);
       if (networkMutex_ && xSemaphoreTake(networkMutex_, pdMS_TO_TICKS(1500)) != pdTRUE) {
         Serial.println("Map task: network busy, retry later");
         vTaskDelay(pdMS_TO_TICKS(500));
         continue;
       }
+      // Network contention is not a failed download: start backoff only once
+      // the request can actually run, rather than delaying the first map by 10s.
+      lastAttemptMs = millis();
+      lastLat = cfg.homeLat;
+      lastLon = cfg.homeLon;
+      lastRange = cfg.rangeNm;
       maps_.retryDownloadForLocation(cfg.homeLat, cfg.homeLon, cfg.rangeNm, cfg.geoapifyApiKey, cfg.mapStyle);
       if (networkMutex_) xSemaphoreGive(networkMutex_);
       maps_.setRefreshing(false);

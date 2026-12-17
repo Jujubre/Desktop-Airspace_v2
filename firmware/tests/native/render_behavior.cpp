@@ -386,9 +386,11 @@ int main(int argc, char** argv) {
     aircraft(1);
     auto& ac = display_state.aircraft[0];
     ac.selected = true;
+    auto& details = display_state.selectedDetails;
     strcpy(ac.icao, "ABC123");
-    strcpy(ac.airline, u8"TRANSPORT AÉRIEN DU QUÉBEC INTERNATIONAL");
-    strcpy(ac.modelName, "DE HAVILLAND CANADA DHC-8-402 DASH 8 Q400");
+    strcpy(details.icao, ac.icao);
+    strcpy(details.airline, u8"TRANSPORT AÉRIEN DU QUÉBEC INTERNATIONAL");
+    strcpy(details.modelName, "DE HAVILLAND CANADA DHC-8-402 DASH 8 Q400");
     display_state.detailOpen = true;
     const auto saveDetail = [&](const char* name) {
       if (argc < 3) return;
@@ -402,6 +404,7 @@ int main(int argc, char** argv) {
     };
     for (uint8_t rotation = 0; rotation < 4; ++rotation) for (bool pwm : {true, false}) {
       strcpy(ac.icao, "ABC123");
+      strcpy(details.icao, ac.icao);
       display_state.displayRotation = rotation;
       backlight_pwm_ready = pwm;
       display_state.brightness = pwm ? 240 : 80;
@@ -428,7 +431,7 @@ int main(int argc, char** argv) {
       fakeNow += 100;
       drawFrame();
       assert(detail_scroll[0].startedMs == startMs); // Live telemetry cannot restart it.
-      const int overflow = textWidth(ac.airline, 2) + 1 - (kDetailValueRight - kDetailValueLeft);
+      const int overflow = textWidth(details.airline, 2) + 1 - (kDetailValueRight - kDetailValueLeft);
       const uint32_t travel = (overflow * 1000UL + 35) / 36;
       fakeNow = startMs + 1200 + travel + 500;
       drawFrame();
@@ -438,6 +441,7 @@ int main(int argc, char** argv) {
       drawFrame();
       assert(detail_scroll[0].offset == 0);
       strcpy(ac.icao, "DEF456");
+      strcpy(details.icao, ac.icao);
       drawFrame();
       assert(detail_scroll[0].startedMs == fakeNow && detail_scroll[0].offset == 0);
       display_state.setupOpen = true; drawFrame();
@@ -456,8 +460,8 @@ int main(int argc, char** argv) {
         if (!strip) assert(before[py * 480 + px] == hostScreen[py * 480 + px]);
       }
     }
-    strcpy(ac.airline, u8"AIR QUÉBEC");
-    strcpy(ac.modelName, "A320");
+    strcpy(details.airline, u8"AIR QUÉBEC");
+    strcpy(details.modelName, "A320");
     drawFrame();
     saveDetail("detail-short.ppm");
     const auto shortText = hostScreen;
@@ -465,14 +469,16 @@ int main(int argc, char** argv) {
     fakeNow += 20000; drawFrame();
     assert(hostScreen == shortText && full_flushes == full && partial_flushes == partial);
     // Longer values survive the display bridge, beyond the former 21/23-byte limits.
-    assert(sizeof(ac.airline) >= 128 && sizeof(ac.modelName) >= 128);
+    assert(sizeof(details.airline) >= 128 && sizeof(details.modelName) >= 128);
   } else if (scenario == "model_scroll") {
     aircraft(1);
     auto& ac = display_state.aircraft[0];
     ac.selected = true;
+    auto& details = display_state.selectedDetails;
     strcpy(ac.icao, "ABC123");
-    strcpy(ac.airline, "PRIVATE");
-    strcpy(ac.modelName, "BEECHCRAFT SUPER KING AIR 350");
+    strcpy(details.icao, ac.icao);
+    strcpy(details.airline, "PRIVATE");
+    strcpy(details.modelName, "BEECHCRAFT SUPER KING AIR 350");
     display_state.detailOpen = true;
     for (uint8_t style = 0; style < 3; ++style) {
       display_state.fontStyle = style;
@@ -491,7 +497,7 @@ int main(int argc, char** argv) {
       assert(hostScreen != initial);
       for (int y = 122; y < 147; ++y) for (int x = 0; x < 480; ++x)
         assert(initial[y * 480 + x] == hostScreen[y * 480 + x]);
-      const int overflow = textWidth(ac.modelName, 2) + 1 - (kDetailValueRight - kDetailValueLeft);
+      const int overflow = textWidth(details.modelName, 2) + 1 - (kDetailValueRight - kDetailValueLeft);
       assert(overflow > 0);
       const uint32_t travelMs = (overflow * 1000UL + 35) / 36;
       fakeNow = 100 + 1200 + travelMs + 500;
@@ -502,6 +508,32 @@ int main(int argc, char** argv) {
       assert(hostScreen == end);
       assert(full_flushes > full); // Only the explicit fresh-page comparison flushes fully.
     }
+  } else if (scenario == "detail_identity") {
+    aircraft(1);
+    auto& ac = display_state.aircraft[0];
+    auto& details = display_state.selectedDetails;
+    ac.selected = true;
+    strcpy(ac.icao, "ABC123");
+    strcpy(ac.airline, "SHORT NAME");
+    strcpy(ac.modelName, "BE20");
+    strcpy(details.icao, ac.icao);
+    strcpy(details.airline, u8"TRANSPORT AÉRIEN DU QUÉBEC");
+    strcpy(details.modelName, "BEECHCRAFT SUPER KING AIR 350");
+    display_state.detailOpen = true;
+    drawFrame();
+    assert(std::string(detailScrollValue(ac, 1)) == details.modelName);
+    const uint32_t hash = detail_cache_hash;
+    // Changing only the formerly truncated suffix must invalidate the page.
+    strcpy(details.modelName, "BEECHCRAFT SUPER KING AIR 360");
+    drawFrame();
+    assert(detail_cache_hash != hash);
+    strcpy(ac.icao, "DEF456");
+    drawFrame();
+    assert(std::string(detailScrollValue(ac, 1)) == "BE20");
+    assert(std::string(detailAirline(ac)) == "SHORT NAME");
+    strcpy(details.icao, ac.icao);
+    drawFrame();
+    assert(std::string(detailScrollValue(ac, 1)) == details.modelName);
   } else if (scenario == "pinch_overlay") {
     aircraft(48);
     sweep_angle=35;

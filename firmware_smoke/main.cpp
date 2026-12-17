@@ -27,7 +27,7 @@ constexpr int kHeight = 480;
 constexpr int kScopeRadius = 236;
 constexpr int kScopeEdgeRadius = 235;
 constexpr int kProjectionRadius = 232;
-constexpr const char* kRendererRevision = "layered-r29-briefing-scroll-utf8";
+constexpr const char* kRendererRevision = "layered-r30-map-memory";
 
 #ifndef MICRO_RADAR_NATIVE_RENDER
 constexpr gpio_num_t kSpiCs = GPIO_NUM_42;
@@ -257,6 +257,7 @@ uint32_t detailLayerHash() {
   for (uint16_t i = 0; i < rendered; ++i) {
     if (!displayState().aircraft[i].selected) continue;
     h = hashBytes(h, &displayState().aircraft[i], sizeof(displayState().aircraft[i]));
+    h = hashBytes(h, &displayState().selectedDetails, sizeof(displayState().selectedDetails));
     const bool lookupExpired=displayState().aircraft[i].routeLookupState==micro_radar::RouteLookupState::Loading &&
       millis()-displayState().aircraft[i].routeLookupChangedMs>=8000;
     h = hashBytes(h,&lookupExpired,sizeof(lookupExpired));
@@ -1529,7 +1530,16 @@ const MicroRadarDisplayAircraft* selectedDetailAircraft() {
   return nullptr;
 }
 
+const MicroRadarDisplayDetails* selectedFullDetails(const MicroRadarDisplayAircraft& selected) {
+  const auto& details = displayState().selectedDetails;
+  return details.icao[0] && !strcmp(details.icao, selected.icao) ? &details : nullptr;
+}
+
 const char* detailAirline(const MicroRadarDisplayAircraft& selected) {
+  if (const auto* details = selectedFullDetails(selected)) {
+    if (details->airline[0]) return details->airline;
+    if (details->operatorName[0]) return details->operatorName;
+  }
   if (selected.airline[0]) return selected.airline;
   if (selected.operatorName[0]) return selected.operatorName;
   if (selected.routeLookupState == micro_radar::RouteLookupState::Ready) return "NOT REPORTED";
@@ -1538,7 +1548,11 @@ const char* detailAirline(const MicroRadarDisplayAircraft& selected) {
 }
 
 const char* detailScrollValue(const MicroRadarDisplayAircraft& selected, int row) {
-  return row == 0 ? detailAirline(selected) : selected.modelName[0] ? selected.modelName : selected.typeCode;
+  if (row == 0) return detailAirline(selected);
+  if (const auto* details = selectedFullDetails(selected)) {
+    if (details->modelName[0]) return details->modelName;
+  }
+  return selected.modelName[0] ? selected.modelName : selected.typeCode;
 }
 
 uint8_t updateDetailScroll(bool reset) {

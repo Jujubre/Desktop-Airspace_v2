@@ -567,6 +567,15 @@ void RadarUi::tick() {
           }
           state.aircraft[i].stale = aircraftSnapshot[i].stale;
           state.aircraft[i].selected = aircraftSnapshot[i].selected;
+          if (aircraftSnapshot[i].selected) {
+            copyText(state.selectedDetails.icao, sizeof(state.selectedDetails.icao), aircraftSnapshot[i].icao24);
+            copyText(state.selectedDetails.airline, sizeof(state.selectedDetails.airline),
+                     aircraftSnapshot[i].airlineName.available() ? aircraftSnapshot[i].airlineName.value : "");
+            copyText(state.selectedDetails.operatorName, sizeof(state.selectedDetails.operatorName),
+                     aircraftSnapshot[i].operatorName.available() ? aircraftSnapshot[i].operatorName.value : "");
+            copyText(state.selectedDetails.modelName, sizeof(state.selectedDetails.modelName),
+                     aircraftSnapshot[i].modelName.available() ? aircraftSnapshot[i].modelName.value : "");
+          }
           state.aircraft[i].tracked = aircraftSnapshot[i].tracked;
           state.aircraft[i].emergencyActive = isEmergencyAircraft(aircraftSnapshot[i]);
           if (detailOpen_ && aircraftSnapshot[i].selected) selectedFound = true;
