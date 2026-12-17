@@ -272,9 +272,10 @@ void Application::begin() {
   providers_.configure(cfg.providerMode, cfg.localReceiverUrl);
   Serial.println("Application.begin: ui");
   weather_.begin();
-  ui_.begin(&radar_, &config_, &maps_, &wifi_, &weather_);
+  briefing_.begin();
+  ui_.begin(&radar_, &config_, &maps_, &wifi_, &weather_, &briefing_);
   Serial.println("Application.begin: web");
-  web_.begin(&config_, &radar_, &maps_, &providers_);
+  web_.begin(&config_, &radar_, &maps_, &providers_, &briefing_);
 
   Serial.println("Application.begin: provider task");
   xTaskCreatePinnedToCore(providerTaskEntry, "provider", 7168, this, 1, &providerTaskHandle_, 0);
@@ -324,6 +325,14 @@ void Application::weatherTask() {
         ESP.getFreeHeap() >= kTlsBackgroundFreeHeap && ESP.getMaxAllocHeap() >= kTlsBackgroundMaxBlock) {
       if (!networkMutex_ || xSemaphoreTake(networkMutex_, pdMS_TO_TICKS(500)) == pdTRUE) {
         weather_.refresh(cfg.homeLat, cfg.homeLon);
+        if (networkMutex_) xSemaphoreGive(networkMutex_);
+      }
+    }
+    if (!routeLookupWaiting_.load(std::memory_order_relaxed) && WiFi.status() == WL_CONNECTED &&
+        ESP.getFreeHeap() >= kTlsBackgroundFreeHeap && ESP.getMaxAllocHeap() >= kTlsBackgroundMaxBlock &&
+        briefing_.due(cfg.homeLat, cfg.homeLon, millis())) {
+      if (!networkMutex_ || xSemaphoreTake(networkMutex_, pdMS_TO_TICKS(500)) == pdTRUE) {
+        briefing_.refresh(cfg.homeLat, cfg.homeLon);
         if (networkMutex_) xSemaphoreGive(networkMutex_);
       }
     }

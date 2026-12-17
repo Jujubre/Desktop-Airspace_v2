@@ -91,6 +91,31 @@ void compareFreshFrame() {
   }
 }
 
+void briefingSample(micro_radar::BriefingSnapshot& data) {
+  data.referenceEpoch=1797524663;data.receivedMs=fakeNow;data.revision=1;
+  data.pireps.fetched=data.sigmets.fetched=true;
+  data.pireps.checkedAt=data.sigmets.checkedAt=data.referenceEpoch;
+  data.pireps.count=data.pireps.total=2;
+  auto& first=data.pireps.reports[0];
+  strcpy(first.id,"PIREP-1");strcpy(first.title,"Moderate turbulence");strcpy(first.detail,"PIREP / DH8D / TURB MOD");
+  strcpy(first.altitude,"3000-4500 FT");strcpy(first.raw,"000 UACN10 CYQB 170436 UL UA /OV CYQB /TM 0434 /FLDURD /TP DH8D /TB MOD 030-045 /RM 8NM FINAL RWY24");
+  first.hazard=micro_radar::BriefingHazard::Turbulence;first.severity=3;first.observedAt=data.referenceEpoch-24*60;
+  first.distanceNm=62;first.bearingDeg=45;
+  auto& second=data.pireps.reports[1];second=first;
+  strcpy(second.id,"PIREP-2");strcpy(second.title,"Light icing");strcpy(second.altitude,"FL080");strcpy(second.detail,"PIREP / C172 / ICE LGT RIME");
+  second.hazard=micro_radar::BriefingHazard::Icing;second.severity=2;second.observedAt=data.referenceEpoch-42*60;second.distanceNm=28;
+}
+void briefingPreview(const char* file) {
+  FILE* out=fopen(file,"wb");assert(out);fprintf(out,"P6\n480 480\n255\n");
+  for(int y=0;y<480;++y)for(int x=0;x<480;++x) {
+    const uint16_t c=hostScreen[y*480+x];
+    uint8_t rgb[]={static_cast<uint8_t>(((c>>11)&31)*255/31),static_cast<uint8_t>(((c>>5)&63)*255/63),static_cast<uint8_t>((c&31)*255/31)};
+    if((x-240)*(x-240)+(y-240)*(y-240)>240*240)memset(rgb,0,3);
+    fwrite(rgb,1,3,out);
+  }
+  fclose(out);
+}
+
 int main(int argc, char** argv) {
   assert(argc >= 2);
   const std::string scenario = argv[1];
@@ -205,6 +230,30 @@ int main(int argc, char** argv) {
         assert(scene_build_state->aircraft[i].x == display_state.aircraft[i].x);
       compareFreshFrame();
     }
+  } else if (scenario == "briefing_page" || scenario == "briefing_preview") {
+    micro_radar::BriefingSnapshot data;briefingSample(data);
+    micro_radar::weather::configureLocalZone("America/Montreal");
+    display_state.briefing=&data;display_state.briefingOpen=true;display_state.weatherLocalTime=true;
+    strcpy(display_state.weatherTimeZone,"America/Montreal");drawFrame();
+    if(scenario=="briefing_preview") {
+      assert(argc>=3);
+      if(argc>3&&std::string(argv[3])=="raw")display_state.briefingRaw=true;
+      if(argc>3&&std::string(argv[3])=="empty")display_state.briefingType=1;
+      if(argc>3&&std::string(argv[3])=="failed"){display_state.briefingType=1;data.sigmets.failed=true;++data.revision;}
+      drawFrame();briefingPreview(argv[2]);return 0;
+    }
+    const auto overview=hostScreen;const auto overviewHash=briefing_cache_hash;
+    drawFrame();assert(hostScreen==overview&&briefing_cache_hash==overviewHash);
+    display_state.briefingType=1;drawFrame();const auto empty=hostScreen;assert(empty!=overview);
+    data.sigmets.failed=true;++data.revision;drawFrame();assert(hostScreen!=empty);
+    data.sigmets.failed=false;data.sigmets.fetched=false;++data.revision;drawFrame();assert(hostScreen!=empty);
+    display_state.briefingType=0;display_state.briefingRaw=true;
+    for(unsigned i=0;i<12;++i)strcat(data.pireps.reports[0].raw," /RM ADDITIONAL REPORT DETAILS FOR PAGINATION");
+    ++data.revision;assert(micro_radar::weather::reportPages(data.pireps.reports[0].raw)>1);
+    drawFrame();const auto raw=hostScreen;assert(raw!=overview);
+    display_state.briefingPage=1;drawFrame();assert(hostScreen!=raw);
+    display_state.briefingRaw=false;display_state.briefingPage=0;display_state.briefingOpen=false;
+    aircraft(12);compareFreshFrame();
   } else if (scenario == "weather_page") {
     aircraft(12);
     completeScene();

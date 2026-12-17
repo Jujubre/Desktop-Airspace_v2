@@ -13,6 +13,7 @@
 #include "ui/RadarUi.h"
 #include "web/WebServerApp.h"
 #include "weather/WeatherService.h"
+#include "briefing/BriefingService.h"
 
 namespace micro_radar {
 
@@ -39,6 +40,7 @@ class Application {
   WebServerApp web_;
   WifiSetup wifi_;
   WeatherService weather_;
+  BriefingService briefing_;
   uint32_t lastWifiConfigCheckMs_ {0};
   TaskHandle_t providerTaskHandle_ {nullptr};
   TaskHandle_t mapTaskHandle_ {nullptr};

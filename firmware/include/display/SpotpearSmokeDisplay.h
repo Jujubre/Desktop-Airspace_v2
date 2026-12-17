@@ -3,6 +3,7 @@
 #include <stdint.h>
 #include "aircraft/RouteLookup.h"
 #include "weather/WeatherData.h"
+#include "briefing/BriefingData.h"
 
 constexpr uint16_t MICRO_RADAR_MAX_DISPLAY_AIRCRAFT = 48;
 constexpr uint16_t MICRO_RADAR_MAX_DISPLAY_MAP_SEGMENTS = 900;
@@ -136,6 +137,12 @@ struct MicroRadarDisplayState {
   uint8_t weatherView;
   uint8_t weatherPage;
   micro_radar::WeatherSnapshot weather;
+  const micro_radar::BriefingSnapshot* briefing;
+  bool briefingOpen;
+  bool briefingRaw;
+  uint8_t briefingType;
+  uint8_t briefingPage;
+  uint8_t briefingSelected;
   bool setupOpen;
   bool setupActive;
   uint16_t setupSecondsRemaining;

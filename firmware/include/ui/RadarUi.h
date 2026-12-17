@@ -5,13 +5,14 @@
 #include "network/WifiSetup.h"
 #include "radar/RadarEngine.h"
 #include "weather/WeatherService.h"
+#include "briefing/BriefingService.h"
 #include "ui/PinchZoom.h"
 
 namespace micro_radar {
 
 class RadarUi {
  public:
-  bool begin(RadarEngine* radar, ConfigManager* config, MapPackageManager* maps, WifiSetup* wifi, WeatherService* weather);
+  bool begin(RadarEngine* radar, ConfigManager* config, MapPackageManager* maps, WifiSetup* wifi, WeatherService* weather, BriefingService* briefing);
   void tick();
   void invalidate();
   void openSetup();
@@ -27,6 +28,13 @@ class RadarUi {
   MapPackageManager* maps_ {nullptr};
   WifiSetup* wifi_ {nullptr};
   WeatherService* weather_ {nullptr};
+  BriefingService* briefing_ {nullptr};
+  BriefingSnapshot* briefingSnapshot_ {nullptr};
+  uint32_t lastBriefingSnapshotMs_ {};
+  double lastBriefingLat_ {999},lastBriefingLon_ {999};
+  bool briefingOpen_ {}, briefingRaw_ {};
+  uint8_t briefingType_ {}, briefingPage_ {}, briefingSelected_ {};
+  char briefingSelectedId_[40] {};
   bool weatherOpen_ {false};
   uint8_t weatherView_ {0};
   uint8_t weatherPage_ {0};

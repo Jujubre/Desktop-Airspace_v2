@@ -749,11 +749,16 @@ refresh(); setInterval(refresh,5000);
 )HTML";
 }  // namespace
 
-void WebServerApp::begin(ConfigManager* config, RadarEngine* radar, MapPackageManager* maps, ProviderManager* providers) {
+void WebServerApp::begin(ConfigManager* config, RadarEngine* radar, MapPackageManager* maps, ProviderManager* providers, BriefingService* briefing) {
   config_ = config;
   radar_ = radar;
   maps_ = maps;
   providers_ = providers;
+  briefing_ = briefing;
+  server_.on("/api/briefing", HTTP_GET, [this](AsyncWebServerRequest* req) {
+    const auto cfg=config_->get();
+    req->send(briefing_ && briefing_->ready()?200:503,"application/json",briefing_?briefing_->statusJson(cfg.homeLat,cfg.homeLon):"{}");
+  });
   DefaultHeaders::Instance().addHeader("Cache-Control", "no-store");
   server_.on("/api/status", HTTP_GET, [this](AsyncWebServerRequest* req) {
     JsonDocument doc;

@@ -1,0 +1,427 @@
+[
+  {
+    "icaoId": "CWAO",
+    "firId": "CZVR",
+    "firName": "CZVR VANCOUVER",
+    "receiptTime": "2026-12-17T14:10:17.759Z",
+    "issueTime": "2026-12-17T14:09:00.000Z",
+    "validTime": null,
+    "validTimeFrom": 1797516300,
+    "validTimeTo": 1797530700,
+    "sigmetType": "FCST",
+    "seriesId": "S2",
+    "hazard": "TURB",
+    "qualifier": "SEV",
+    "base": 0,
+    "top": 3000,
+    "geom": "AREA",
+    "coords": [
+      {
+        "lon": -126.303,
+        "lat": 50.62
+      },
+      {
+        "lon": -128.897,
+        "lat": 49.513
+      },
+      {
+        "lon": -133.197,
+        "lat": 53.663
+      },
+      {
+        "lon": -130.603,
+        "lat": 54.77
+      },
+      {
+        "lon": -126.303,
+        "lat": 50.62
+      }
+    ],
+    "dir": "-",
+    "spd": "0",
+    "chng": "NC",
+    "rawSigmet": "WSCN01 CWAO 171409\nCZVR SIGMET S2 VALID 171405/171805 CWEG-\nCZVR VANCOUVER FIR SEV TURB FCST WI 120NM WID LINE BTN N5004 W12736 - N5413\nW13154 SFC/FL030 STNR NC="
+  },
+  {
+    "icaoId": "NFFN",
+    "firId": "NFFF",
+    "firName": "NFFF NADI",
+    "receiptTime": "2026-12-17T13:19:44.268Z",
+    "issueTime": "2026-12-17T12:00:00.000Z",
+    "validTime": null,
+    "validTimeFrom": 1797516600,
+    "validTimeTo": 1797531000,
+    "sigmetType": "OBS",
+    "seriesId": "04",
+    "hazard": "TS",
+    "qualifier": "EMBD",
+    "base": null,
+    "top": 51000,
+    "geom": "AREAS",
+    "coords": [
+      [
+        {
+          "lon": 180,
+          "lat": -9.814
+        },
+        {
+          "lon": 180,
+          "lat": -12.838
+        },
+        {
+          "lon": 175.6,
+          "lat": -12.5
+        },
+        {
+          "lon": 174.9,
+          "lat": -10.3
+        },
+        {
+          "lon": 180,
+          "lat": -9.814
+        }
+      ],
+      [
+        {
+          "lon": 180,
+          "lat": -9.814
+        },
+        {
+          "lon": 180,
+          "lat": -12.838
+        },
+        {
+          "lon": 182.1,
+          "lat": -13
+        },
+        {
+          "lon": 183.3,
+          "lat": -9.5
+        },
+        {
+          "lon": 180,
+          "lat": -9.814
+        }
+      ]
+    ],
+    "dir": "NW",
+    "spd": "5",
+    "chng": "NC",
+    "rawSigmet": "WSFJ01 NFFN 171200\nNFFF SIGMET 04 VALID 171410/171810 NFFN-\nNFFF NADI FIR EMBD TS OBS WI S1018 E17454 - S0930 W17642 - S1300\nW17754 - S1230 E17536 - S1018 E17454 TOP FL510 MOV NW 05KT NC="
+  },
+  {
+    "icaoId": "CWAO",
+    "firId": "CZQX",
+    "firName": "CZQX GANDER DOMESTIC",
+    "receiptTime": "2026-12-17T15:09:04.384Z",
+    "issueTime": "2026-12-17T15:08:00.000Z",
+    "validTime": null,
+    "validTimeFrom": 1797519900,
+    "validTimeTo": 1797534300,
+    "sigmetType": "FCST",
+    "seriesId": "N5",
+    "hazard": "TURB",
+    "qualifier": "SEV",
+    "base": 15000,
+    "top": 22000,
+    "geom": "AREA",
+    "coords": [
+      {
+        "lon": -53.222,
+        "lat": 52.032
+      },
+      {
+        "lon": -51,
+        "lat": 49
+      },
+      {
+        "lon": -51,
+        "lat": 48.206
+      },
+      {
+        "lon": -50.897,
+        "lat": 48.175
+      },
+      {
+        "lon": -46.93,
+        "lat": 53.875
+      },
+      {
+        "lon": -51.07,
+        "lat": 55.125
+      },
+      {
+        "lon": -53.222,
+        "lat": 52.032
+      }
+    ],
+    "dir": "ENE",
+    "spd": "45",
+    "chng": "NC",
+    "rawSigmet": "WSCN07 CWAO 171508\nCZQX SIGMET N5 VALID 171505/171905 CWUL-\nCZQX GANDER DOMESTIC FIR SEV TURB FCST WI 180NM WID LINE BTN N4848 W05258 -\nN5430 W04900 FL150/220 MOV ENE 45KT NC="
+  },
+  {
+    "icaoId": "CWAO",
+    "firId": "CZQX/O",
+    "firName": "CZQX GANDER OCEANIC",
+    "receiptTime": "2026-12-17T15:09:04.292Z",
+    "issueTime": "2026-12-17T15:08:00.000Z",
+    "validTime": null,
+    "validTimeFrom": 1797519900,
+    "validTimeTo": 1797534300,
+    "sigmetType": "FCST",
+    "seriesId": "G3",
+    "hazard": "TURB",
+    "qualifier": "SEV",
+    "base": 15000,
+    "top": 22000,
+    "geom": "AREA",
+    "coords": [
+      {
+        "lon": -50.897,
+        "lat": 48.175
+      },
+      {
+        "lon": -55.037,
+        "lat": 49.425
+      },
+      {
+        "lon": -51.07,
+        "lat": 55.125
+      },
+      {
+        "lon": -46.93,
+        "lat": 53.875
+      },
+      {
+        "lon": -50.897,
+        "lat": 48.175
+      }
+    ],
+    "dir": "ENE",
+    "spd": "45",
+    "chng": "NC",
+    "rawSigmet": "WSNT01 CWAO 171508\nCZQX SIGMET G3 VALID 171505/171905 CWUL-\nCZQX GANDER OCEANIC FIR/CTA SEV TURB FCST WI 180NM WID LINE BTN N4848 W05258 -\nN5430 W04900 FL150/220 MOV ENE 45KT NC="
+  },
+  {
+    "icaoId": "CWAO",
+    "firId": "CZQX",
+    "firName": "CZQX GANDER DOMESTIC",
+    "receiptTime": "2026-12-17T15:10:43.113Z",
+    "issueTime": "2026-12-17T15:10:00.000Z",
+    "validTime": null,
+    "validTimeFrom": 1797520200,
+    "validTimeTo": 1797534600,
+    "sigmetType": "FCST",
+    "seriesId": "D4",
+    "hazard": "TURB",
+    "qualifier": "SEV",
+    "base": 0,
+    "top": 3000,
+    "geom": "AREA",
+    "coords": [
+      {
+        "lon": -56.639,
+        "lat": 46.738
+      },
+      {
+        "lon": -56.428,
+        "lat": 47.728
+      },
+      {
+        "lon": -53.789,
+        "lat": 47.47
+      },
+      {
+        "lon": -53.566,
+        "lat": 48.983
+      },
+      {
+        "lon": -52.101,
+        "lat": 48.883
+      },
+      {
+        "lon": -52.477,
+        "lat": 46.33
+      },
+      {
+        "lon": -56.639,
+        "lat": 46.738
+      }
+    ],
+    "dir": "-",
+    "spd": "0",
+    "chng": "NC",
+    "rawSigmet": "WSCN07 CWAO 171510\nCZQX SIGMET D4 VALID 171510/171910 CWUL-\nCZQX GANDER DOMESTIC FIR SEV TURB FCST WI 60NM WID LINE BTN N4714 W05632 - N4654\nW05308 - N4856 W05250 SFC/FL030 STNR NC="
+  },
+  {
+    "icaoId": "RUMG",
+    "firId": "UHMM",
+    "firName": "UHMM MAGADAN",
+    "receiptTime": "2026-12-17T15:16:33.989Z",
+    "issueTime": "2026-12-17T15:16:00.000Z",
+    "validTime": null,
+    "validTimeFrom": 1797523200,
+    "validTimeTo": 1797537600,
+    "sigmetType": "FCST",
+    "seriesId": "M08",
+    "hazard": "TURB",
+    "qualifier": "SEV",
+    "base": 10000,
+    "top": 15000,
+    "geom": "AREAS",
+    "coords": [
+      [
+        {
+          "lon": 180,
+          "lat": 67.017
+        },
+        {
+          "lon": 180,
+          "lat": 61.517
+        },
+        {
+          "lon": 174.75,
+          "lat": 61.833
+        },
+        {
+          "lon": 173,
+          "lat": 62.333
+        },
+        {
+          "lon": 173,
+          "lat": 64
+        },
+        {
+          "lon": 171,
+          "lat": 66.55
+        },
+        {
+          "lon": 171,
+          "lat": 67.5
+        },
+        {
+          "lon": 176.833,
+          "lat": 67.5
+        },
+        {
+          "lon": 179,
+          "lat": 67
+        },
+        {
+          "lon": 180,
+          "lat": 67.017
+        }
+      ],
+      [
+        {
+          "lon": 180,
+          "lat": 67.017
+        },
+        {
+          "lon": 180,
+          "lat": 61.517
+        },
+        {
+          "lon": 180,
+          "lat": 61.517
+        },
+        {
+          "lon": 182.25,
+          "lat": 61.333
+        },
+        {
+          "lon": 182.415,
+          "lat": 61.414
+        },
+        {
+          "lon": 183.74,
+          "lat": 62.19
+        },
+        {
+          "lon": 187.5,
+          "lat": 64
+        },
+        {
+          "lon": 190.5,
+          "lat": 65
+        },
+        {
+          "lon": 190.5,
+          "lat": 67.009
+        },
+        {
+          "lon": 187,
+          "lat": 67.067
+        },
+        {
+          "lon": 184,
+          "lat": 67.083
+        },
+        {
+          "lon": 180,
+          "lat": 67.017
+        }
+      ]
+    ],
+    "dir": "-",
+    "spd": "0",
+    "chng": "NC",
+    "rawSigmet": "WSRA31 RUMG 171516\nUHMM SIGMET M08 VALID 171600/172000 UHMM-\nUHMM MAGADAN FIR SEV TURB FCST WI N6730 E17650 -\nN6700 E17900 - N6705 W17600 - N6704 W17300 -\nN6700 W16858 - N6500 W16858 - N6403 W17212 -\nN6120 W17745 - N6131 E18000 - N6150 E17445 -\nN6220 E17300 - N6400 E17300 - N6633 E17100 -\nN6730 E17100 - N6730 E17650 FL100/150 STNR NC="
+  },
+  {
+    "icaoId": "CWAO",
+    "firId": "CZUL",
+    "firName": "CZUL MONTREAL",
+    "receiptTime": "2026-12-17T02:35:35.459Z",
+    "issueTime": "2026-12-17T02:35:00.000Z",
+    "validTime": null,
+    "validTimeFrom": 1797474900,
+    "validTimeTo": 1797487500,
+    "sigmetType": "OBS",
+    "seriesId": "O1",
+    "hazard": "TURB",
+    "qualifier": "SEV",
+    "base": 12000,
+    "top": 30000,
+    "geom": "AREA",
+    "coords": [
+      {
+        "lon": -64.337,
+        "lat": 47.911
+      },
+      {
+        "lon": -62,
+        "lat": 48.5
+      },
+      {
+        "lon": -61.574,
+        "lat": 48.841
+      },
+      {
+        "lon": -61.329,
+        "lat": 50.834
+      },
+      {
+        "lon": -62.07,
+        "lat": 50.83
+      },
+      {
+        "lon": -62.526,
+        "lat": 50.974
+      },
+      {
+        "lon": -64.283,
+        "lat": 51.033
+      },
+      {
+        "lon": -64.337,
+        "lat": 47.911
+      }
+    ],
+    "dir": "ENE",
+    "spd": "45",
+    "chng": "NC",
+    "rawSigmet": "WSCN05 CWAO 170235\nCZUL SIGMET O1 VALID 170235/170635 CWUL-\nCZUL MONTREAL FIR SEV TURB OBS WI N4514 W06201 - N4513 W06423 - N5102 W06417 -\nN5056 W06119 - N4514 W06201 FL120/300 MOV ENE 45KT NC="
+  }
+]

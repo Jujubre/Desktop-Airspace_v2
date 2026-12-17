@@ -10,6 +10,31 @@ struct TouchPoint {
   uint16_t y;
 };
 
+// Three horizontal screens: radar, weather, local briefing.
+inline int swipedPage(int page,int startX,int startY,int x,int y) {
+  const int dx=x-startX,dy=abs(y-startY);
+  if(abs(dx)<80 || dy*4>abs(dx)*3)return -1;
+  return (page+(dx<0?1:2))%3;
+}
+enum class BriefingAction { None, Pireps, Sigmets, Previous, Next, Back, FirstCard, SecondCard };
+inline BriefingAction briefingActionAt(int x,int y,bool raw) {
+  if(y>=410&&y<=450) {
+    if(x>=104&&x<=184)return BriefingAction::Previous;
+    if(x>=296&&x<=376)return BriefingAction::Next;
+    if(raw&&x>=196&&x<=284)return BriefingAction::Back;
+  }
+  if(raw)return BriefingAction::None;
+  if(y>=100&&y<=134) {
+    if(x>=104&&x<=232)return BriefingAction::Pireps;
+    if(x>=248&&x<=376)return BriefingAction::Sigmets;
+  }
+  if(x>=66&&x<=414) {
+    if(y>=164&&y<=262)return BriefingAction::FirstCard;
+    if(y>=274&&y<=372)return BriefingAction::SecondCard;
+  }
+  return BriefingAction::None;
+}
+
 enum class WeatherAction { None, Metar, Taf, Back, Previous, Next };
 inline WeatherAction weatherActionAt(uint16_t x, uint16_t y, bool report) {
   if (y < 410 || y > 450) return WeatherAction::None;

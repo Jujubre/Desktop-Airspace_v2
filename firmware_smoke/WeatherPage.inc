@@ -218,5 +218,5 @@ void drawWeatherPage() {
     weatherCenteredAt(172,420,"METAR",text,2);
     weatherCenteredAt(308,420,"TAF",text,2);
   }
-  drawCenteredText(457,"SWIPE RIGHT FOR RADAR",muted,1);
+  drawCenteredText(457,"RADAR <   > BRIEFING",muted,1);
 }

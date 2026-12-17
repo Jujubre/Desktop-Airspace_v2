@@ -6,12 +6,13 @@
 #include "map/MapPackage.h"
 #include "providers/ProviderManager.h"
 #include "radar/RadarEngine.h"
+#include "briefing/BriefingService.h"
 
 namespace micro_radar {
 
 class WebServerApp {
  public:
-  void begin(ConfigManager* config, RadarEngine* radar, MapPackageManager* maps, ProviderManager* providers);
+  void begin(ConfigManager* config, RadarEngine* radar, MapPackageManager* maps, ProviderManager* providers, BriefingService* briefing);
 
  private:
   AsyncWebServer server_ {80};
@@ -19,6 +20,7 @@ class WebServerApp {
   RadarEngine* radar_ {nullptr};
   MapPackageManager* maps_ {nullptr};
   ProviderManager* providers_ {nullptr};
+  BriefingService* briefing_ {nullptr};
 };
 
 }  // namespace micro_radar

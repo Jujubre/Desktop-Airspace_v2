@@ -22,7 +22,7 @@ def render_binary(tmp_path_factory):
 
 
 @pytest.mark.parametrize("scenario", [
-    "incremental", "aircraft_changes", "scene_cache", "setup_feedback", "page_transitions", "moving_page_return", "weather_page", "weather_symbols", "map_crop", "pinch_overlay", "raster_zoom", "route_feedback", "blend_accuracy", "triangle_spans", "highlight_matching", "highlight_cache", "highlight_mid_build", "highlight_revert",
+    "incremental", "aircraft_changes", "scene_cache", "setup_feedback", "page_transitions", "moving_page_return", "weather_page", "briefing_page", "weather_symbols", "map_crop", "pinch_overlay", "raster_zoom", "route_feedback", "blend_accuracy", "triangle_spans", "highlight_matching", "highlight_cache", "highlight_mid_build", "highlight_revert",
 ])
 def test_render_behavior(render_binary, scenario):
     subprocess.run([str(render_binary), scenario], check=True)

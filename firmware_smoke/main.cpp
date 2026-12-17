@@ -15,6 +15,7 @@
 #include "AircraftSprite.inc"
 #include "../firmware/include/aircraft/AircraftHighlight.h"
 #include "../firmware/include/weather/WeatherFormat.h"
+#include "../firmware/include/briefing/BriefingFormat.h"
 #include "../firmware/include/map/MapRaster.h"
 
 #include <string.h>
@@ -25,7 +26,7 @@ constexpr int kHeight = 480;
 constexpr int kScopeRadius = 236;
 constexpr int kScopeEdgeRadius = 235;
 constexpr int kProjectionRadius = 232;
-constexpr const char* kRendererRevision = "layered-r27-manual-hotspot";
+constexpr const char* kRendererRevision = "layered-r28-local-briefing";
 
 #ifndef MICRO_RADAR_NATIVE_RENDER
 constexpr gpio_num_t kSpiCs = GPIO_NUM_42;
@@ -1658,6 +1659,7 @@ void drawSetupPage() {
 }
 
 #include "WeatherPage.inc"
+#include "BriefingPage.inc"
 
 void drawAircraftLayer(uint16_t first, uint16_t last) {
   const bool light = displayState().lightTheme;
@@ -1841,6 +1843,7 @@ void drawFrame() {
     }
     detail_cache_valid = false;
     weather_cache_valid = false;
+    briefing_cache_valid = false;
     scene_cache_valid = false;
     scene_build_active = false;
     previous_dynamic_rect_valid = false;
@@ -1850,6 +1853,31 @@ void drawFrame() {
     setup_cache_valid = false;
     static_cache_valid = false;
   }
+  if (displayState().briefingOpen) {
+    uint32_t h=2166136261U;
+    const uint32_t revision=displayState().briefing?displayState().briefing->revision:0;
+    const uint32_t minute=displayState().briefing?micro_radar::briefing::currentEpoch(*displayState().briefing,millis())/60:0;
+    h=hashBytes(h,&revision,sizeof(revision));h=hashBytes(h,&minute,sizeof(minute));
+    h=hashBytes(h,&displayState().briefingRaw,sizeof(displayState().briefingRaw));
+    h=hashBytes(h,&displayState().briefingType,sizeof(displayState().briefingType));
+    h=hashBytes(h,&displayState().briefingPage,sizeof(displayState().briefingPage));
+    h=hashBytes(h,&displayState().briefingSelected,sizeof(displayState().briefingSelected));
+    h=hashBytes(h,&displayState().weatherLocalTime,sizeof(displayState().weatherLocalTime));
+    h=hashBytes(h,displayState().weatherTimeZone,sizeof(displayState().weatherTimeZone));
+    h=hashBytes(h,&displayState().wifiConnected,sizeof(displayState().wifiConnected));
+    h=hashBytes(h,&displayState().displayRotation,sizeof(displayState().displayRotation));
+    h=hashBytes(h,&displayState().brightness,sizeof(displayState().brightness));
+    const uint8_t brightness=max<uint8_t>(80,displayState().brightness);
+    applyBacklightBrightness(brightness);
+    if(!briefing_cache_valid||briefing_cache_hash!=h) {
+      drawBriefingPage();setOutputBrightness(brightness);flushFullFrame();
+      briefing_cache_hash=h;briefing_cache_valid=true;
+    }
+    weather_cache_valid=detail_cache_valid=false;
+    scene_cache_valid=scene_build_active=previous_dynamic_rect_valid=false;
+    return;
+  }
+  if(briefing_cache_valid){briefing_cache_valid=false;static_cache_valid=false;}
   if (displayState().weatherOpen) {
     uint32_t h = hashBytes(2166136261UL, &displayState().weather, sizeof(displayState().weather));
     h = hashBytes(h, displayState().weatherTimeZone, sizeof(displayState().weatherTimeZone));
