@@ -216,6 +216,25 @@ int main(int argc,char** argv) {
     assert(weatherActionAt(172,430,false)==WeatherAction::Metar);
     assert(weatherActionAt(308,430,false)==WeatherAction::Taf);
     assert(weatherActionAt(240,430,true)==WeatherAction::Back);
+    assert(weatherActionAt(144,430,true)==WeatherAction::None);
+    assert(weatherActionAt(336,430,true)==WeatherAction::None);
+    assert(isReportScroll(240,320,242,295));
+    assert(isReportScroll(240,128,242,220)); // Downward report drag wins over Setup.
+    assert(!isReportScroll(240,320,242,310)); // Ignore touch jitter.
+    assert(!isReportScroll(240,320,340,295)); // Keep horizontal navigation.
+    assert(!isReportScroll(240,430,240,300)); // Back button cannot start scrolling.
+    assert(!isReportScroll(240,60,240,150)); // Header keeps the Setup gesture.
+    assert(reportScrollOffset(20,320,295,500)==45);
+    assert(reportScrollOffset(20,320,280,500)==60); // Continues during one drag.
+    assert(reportScrollOffset(60,200,240,500)==20);
+    assert(reportScrollOffset(20,200,300,500)==0);
+    assert(reportScrollOffset(480,320,200,500)==500);
+    assert(reportMaxScroll("")==0 && reportMaxScroll("METAR CYUL 170000Z")==0);
+    std::string longReport;
+    for (unsigned i=0;i<100;++i) longReport+="OVC030 ";
+    const int rows=reportLines(longReport.c_str(),0,nullptr,0);
+    assert(reportMaxScroll(longReport.c_str())==(rows-1)*25+15-260);
+    assert(reportScrollOffset(0,320,150,0)==0);
     for (unsigned rotation=0;rotation<4;++rotation) {
       const TouchPoint start=unrotateTouchPoint({380,240},rotation), end=unrotateTouchPoint({220,240},rotation);
       const TouchPoint a=unrotateTouchPoint(start,(4-rotation)%4), b=unrotateTouchPoint(end,(4-rotation)%4);

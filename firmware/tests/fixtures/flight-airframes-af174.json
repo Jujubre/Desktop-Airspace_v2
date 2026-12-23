@@ -1,0 +1,48 @@
+{
+  "messages": [
+    {
+      "timestamp": "2026-12-17T21:52:30.382Z",
+      "latitude": 55.254813,
+      "longitude": -82.746435,
+      "altitude": null,
+      "sourceType": "hfdl",
+      "flightNumber": null,
+      "airframe": {
+        "icao": "39CF04",
+        "tail": "F-HTYE"
+      },
+      "flight": {
+        "id": 5561463207,
+        "flight": "AF174",
+        "flightIata": "AF174",
+        "flightIcao": "AFR174",
+        "altitude": 36000,
+        "groundSpeed": 462,
+        "groundSpeedAt": 1797531302882,
+        "updatedAt": "2026-12-17T21:52:32.533Z"
+      }
+    },
+    {
+      "timestamp": "2026-12-17T21:40:48.727Z",
+      "latitude": 56.343148,
+      "longitude": -80.890772,
+      "altitude": null,
+      "sourceType": "hfdl",
+      "flightNumber": null,
+      "airframe": {
+        "icao": "39CF04",
+        "tail": "F-HTYE"
+      },
+      "flight": {
+        "id": 5561463207,
+        "flight": "AF174",
+        "flightIata": "AF174",
+        "flightIcao": "AFR174",
+        "altitude": 36000,
+        "groundSpeed": 462,
+        "groundSpeedAt": 1797531302882,
+        "updatedAt": "2026-12-17T21:52:32.533Z"
+      }
+    }
+  ]
+}

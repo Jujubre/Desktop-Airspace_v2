@@ -175,6 +175,14 @@ inline unsigned reportLines(const char* report,unsigned first,char lines[][27],u
 inline uint8_t reportPages(const char* report) {
   return static_cast<uint8_t>(std::max(1U, (reportLines(report, 0, nullptr, 0) + 9) / 10));
 }
+constexpr int kReportTop = 128;
+constexpr int kReportBottom = 388;
+constexpr int kReportLineHeight = 25;
+inline uint16_t reportMaxScroll(const char* report) {
+  const int rows = reportLines(report, 0, nullptr, 0);
+  const int height = rows ? (rows-1)*kReportLineHeight+15 : 0;
+  return static_cast<uint16_t>(std::max(0, height-(kReportBottom-kReportTop)));
+}
 constexpr uint8_t kForecastCardsPerPage=2;
 inline uint8_t forecastPages(const WeatherSnapshot& data, uint32_t now) {
   unsigned count=0;

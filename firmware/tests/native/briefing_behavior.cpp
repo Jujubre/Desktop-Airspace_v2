@@ -108,6 +108,10 @@ int main(int argc,char** argv) {
   assert(swipedPage(2,180,240,300,245)==1);assert(swipedPage(1,180,240,300,245)==0);
   assert(swipedPage(0,180,240,300,245)==2);assert(swipedPage(2,300,240,180,245)==0);
   assert(swipedPage(1,300,240,180,400)==-1);
+  assert(swipedPage(0,180,240,300,245,true)==3);
+  assert(swipedPage(3,300,240,180,245,true)==0);
+  assert(swipedPage(2,300,240,180,245,true)==3);
+  assert(swipedPage(3,180,240,300,245,true)==2);
   assert(briefingActionAt(140,115,false)==BriefingAction::Pireps);assert(briefingActionAt(310,115,false)==BriefingAction::Sigmets);
   assert(briefingActionAt(240,190,false)==BriefingAction::FirstCard);assert(briefingActionAt(240,300,false)==BriefingAction::SecondCard);
   assert(briefingActionAt(240,425,true)==BriefingAction::Back);assert(briefingActionAt(240,190,true)==BriefingAction::None);

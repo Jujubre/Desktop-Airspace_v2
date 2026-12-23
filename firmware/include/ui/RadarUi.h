@@ -7,12 +7,15 @@
 #include "weather/WeatherService.h"
 #include "briefing/BriefingService.h"
 #include "ui/PinchZoom.h"
+#include "ui/FlightControls.h"
+#include "flight/FlightService.h"
+#include "flight/RemoteControlService.h"
 
 namespace micro_radar {
 
 class RadarUi {
  public:
-  bool begin(RadarEngine* radar, ConfigManager* config, MapPackageManager* maps, WifiSetup* wifi, WeatherService* weather, BriefingService* briefing);
+  bool begin(RadarEngine* radar, ConfigManager* config, MapPackageManager* maps, WifiSetup* wifi, WeatherService* weather, BriefingService* briefing, FlightService* flight, RemoteControlService* remote);
   void tick();
   void invalidate();
   void openSetup();
@@ -28,6 +31,16 @@ class RadarUi {
   MapPackageManager* maps_ {nullptr};
   WifiSetup* wifi_ {nullptr};
   WeatherService* weather_ {nullptr};
+  FlightService* flight_ {nullptr};
+  RemoteControlService* remote_ {nullptr};
+  bool flightIdle_ {true};
+  bool flightOpen_ {false};
+  bool flightConfigured_ {false};
+  bool flightAutoOpened_ {false};
+  FlightAutoReturn flightAutoReturn_;
+  uint8_t flightView_ {0};
+  uint16_t flightZoomRange_ {160};
+  String flightKey_;
   BriefingService* briefing_ {nullptr};
   BriefingSnapshot* briefingSnapshot_ {nullptr};
   uint32_t lastBriefingSnapshotMs_ {};
@@ -38,6 +51,10 @@ class RadarUi {
   bool weatherOpen_ {false};
   uint8_t weatherView_ {0};
   uint8_t weatherPage_ {0};
+  uint16_t weatherScrollOffset_ {0};
+  uint16_t weatherScrollStart_ {0};
+  uint16_t weatherScrollMaximum_ {0};
+  bool weatherReportDragging_ {false};
   uint32_t lastFrameMs_ {0};
   uint32_t lastTouchPollMs_ {0};
   uint32_t touchDownMs_ {0};

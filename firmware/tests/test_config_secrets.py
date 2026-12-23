@@ -21,6 +21,6 @@ def secrets_binary(tmp_path_factory):
     return binary
 
 
-@pytest.mark.parametrize("scenario", ["redaction", "empty_secrets", "secret_update", "patched_numeric"])
+@pytest.mark.parametrize("scenario", ["redaction", "empty_secrets", "secret_update", "airframes_auth", "setup_progress", "partial_toggles", "patched_numeric"])
 def test_config_secrets(secrets_binary, scenario):
     subprocess.run([str(secrets_binary), scenario], check=True)

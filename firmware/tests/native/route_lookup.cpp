@@ -5,7 +5,7 @@
 using namespace micro_radar;
 uint32_t fakeNow=1000;
 FakeSerial Serial;
-Aircraft flight(const char* callsign) {
+Aircraft sampleAircraft(const char* callsign) {
   Aircraft ac; ac.icao24="ABC123";
   ac.callsign={String(callsign),FieldState::ProviderSupplied};
   ac.latitude={0,FieldState::ProviderSupplied}; ac.longitude={0,FieldState::ProviderSupplied};
@@ -52,25 +52,25 @@ int main(int argc,char** argv) {
     assert(std::string(routeLookupLabel(S::Unknown,0,100,true,false))=="NO CALLSIGN");
   } else if (scenario=="model_lifecycle") {
     RadarEngine radar; AppConfig cfg; cfg.homeLat=cfg.homeLon=0; radar.configure(cfg);
-    radar.ingest({flight("ACA872")});
-    auto enrichment=flight("ACA872");
+    radar.ingest({sampleAircraft("ACA872")});
+    auto enrichment=sampleAircraft("ACA872");
     enrichment.routeOrigin={"CYUL",FieldState::ProviderSupplied};
     enrichment.routeDestination={"LFPG",FieldState::ProviderSupplied};
     enrichment.routeLookupState=RouteLookupState::Ready; enrichment.routeLookupChangedMs=1234;
     assert(radar.mergeEnrichment(enrichment));
-    radar.ingest({flight(" aca872 ")});
+    radar.ingest({sampleAircraft(" aca872 ")});
     auto current=radar.snapshotVisibleAircraft()[0];
     assert(current.routeLookupState==RouteLookupState::Ready && current.routeLookupChangedMs==1234);
     assert(current.routeOrigin.value=="CYUL" && !current.airlineName.available());
-    radar.ingest({flight("ACA873")});
+    radar.ingest({sampleAircraft("ACA873")});
     current=radar.snapshotVisibleAircraft()[0];
     assert(!current.routeOrigin.available() && !current.routeDestination.available());
     assert(current.routeLookupState==RouteLookupState::Unknown);
     assert(!radar.mergeEnrichment(enrichment)); // late response for previous flight
     current=radar.snapshotVisibleAircraft()[0]; assert(!current.routeOrigin.available());
-    auto missing=flight("ACA873"); missing.routeLookupState=RouteLookupState::NotFound;
+    auto missing=sampleAircraft("ACA873"); missing.routeLookupState=RouteLookupState::NotFound;
     missing.routeLookupChangedMs=3000; assert(radar.mergeEnrichment(missing));
-    radar.ingest({flight("ACA873")});
+    radar.ingest({sampleAircraft("ACA873")});
     assert(radar.snapshotVisibleAircraft()[0].routeLookupState==RouteLookupState::NotFound);
     Aircraft selected;
     assert(!radar.snapshotSelectedAircraft(&selected));

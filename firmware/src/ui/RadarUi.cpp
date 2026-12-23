@@ -319,12 +319,14 @@ uint8_t cachedAircraftIcon(const Aircraft& aircraft, uint16_t slot) {
 }
 }  // namespace
 
-bool RadarUi::begin(RadarEngine* radar, ConfigManager* config, MapPackageManager* maps, WifiSetup* wifi, WeatherService* weather, BriefingService* briefing) {
+bool RadarUi::begin(RadarEngine* radar, ConfigManager* config, MapPackageManager* maps, WifiSetup* wifi, WeatherService* weather, BriefingService* briefing, FlightService* flight, RemoteControlService* remote) {
   radar_ = radar;
   config_ = config;
   maps_ = maps;
   wifi_ = wifi;
   weather_ = weather;
+  flight_ = flight;
+  remote_ = remote;
   briefing_ = briefing;
   briefingSnapshot_=static_cast<BriefingSnapshot*>(heap_caps_calloc(1,sizeof(BriefingSnapshot),MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT));
   microRadarSmokeBegin();
@@ -367,6 +369,30 @@ void RadarUi::tick() {
   static MicroRadarDisplaySegment cachedMapSegments[MICRO_RADAR_MAX_DISPLAY_MAP_SEGMENTS];
   static MicroRadarDisplayMapPoint cachedMapPoints[MICRO_RADAR_MAX_DISPLAY_MAP_POINTS];
   const uint32_t now = millis();
+  static flight::Snapshot followed;
+  static uint32_t lastFlightMs=0;
+  if (flight_ && (!lastFlightMs || now-lastFlightMs>=250)) {
+    lastFlightMs=now;
+    flight_->snapshot(&followed);
+    flightConfigured_=followed.target.enabled;
+    flightIdle_=flight::idleDisplay(followed);
+    const String key=String(followed.target.number)+"/"+followed.target.date+"/"+followed.target.callsign;
+    if (flightKey_!=key || !flightConfigured_) { flightAutoOpened_=false; flightKey_=key; }
+    if(flightAutoReturn_.update(followed)) {
+      if(flightOpen_) {flightOpen_=false;flightView_=0;dragConsumed_=true;forceStateRefresh_=true;}
+      flightAutoOpened_=true;
+    }
+    if (flightConfigured_ && followed.target.autoSwitch && !flightAutoOpened_ &&
+        (followed.phase==flight::Phase::Live || followed.phase==flight::Phase::Stale) &&
+        flight::positionAge(followed,now)!=UINT32_MAX &&
+        ((followed.position.hasGround && !followed.position.onGround) ||
+         (!followed.position.hasGround && followed.position.hasSpeed && followed.position.speedKt>=50)) &&
+        WiFi.status()==WL_CONNECTED &&
+        !setupOpen_ && !weatherOpen_ && !briefingOpen_ && !detailOpen_ && !touchWasDown_) {
+      flightOpen_=flightAutoOpened_=true;
+      forceStateRefresh_=true;
+    }
+  }
   if (wifi_ && wifi_->takeConnectedEvent() && setupOpen_) {
     setupOpen_ = false;
     dragConsumed_ = true;
@@ -622,8 +648,8 @@ void RadarUi::tick() {
     state.pinchActive=pinch_.preview();
     state.pinchRangeNm=pinch_.rangeNm();
     if (weatherView_) {
-      const uint8_t pages = weather::reportPages(weatherView_ == 1 ? state.weather.rawMetar : state.weather.rawTaf);
-      if (weatherPage_ >= pages) weatherPage_ = pages - 1;
+      weatherScrollMaximum_ = weather::reportMaxScroll(weatherView_ == 1 ? state.weather.rawMetar : state.weather.rawTaf);
+      if (weatherScrollOffset_ > weatherScrollMaximum_) weatherScrollOffset_ = weatherScrollMaximum_;
     } else if (weatherOpen_) {
       const uint8_t pages = weather::forecastPages(state.weather, weather::currentEpoch(state.weather, now));
       if (weatherPage_ >= pages) weatherPage_ = pages - 1;
@@ -647,8 +673,19 @@ void RadarUi::tick() {
     state.briefingPage=briefingPage_;
     state.briefingSelected=briefingSelected_;
     state.weatherOpen = weatherOpen_;
+    state.flightOpen = flightOpen_;
+    state.flightView = flightView_;
+    state.flightZoomPermille = flightZoomPermille(flightOpen_ && !flightView_ && pinch_.preview() ? pinch_.rangeNm() : flightZoomRange_);
+    state.followedFlight = followed;
+    state.flightSetupUrl[0]=0;
+    if(remote_)remote_->copyPhoneLink(state.flightSetupUrl,sizeof(state.flightSetupUrl));
+    if(!state.flightSetupUrl[0]) {
+      if(WiFi.status()==WL_CONNECTED)snprintf(state.flightSetupUrl,sizeof(state.flightSetupUrl),"http://%s/#followSettings",WiFi.localIP().toString().c_str());
+      else if(wifi_ && wifi_->apReady())snprintf(state.flightSetupUrl,sizeof(state.flightSetupUrl),"http://%s/#followSettings",WiFi.softAPIP().toString().c_str());
+    }
     state.weatherView = weatherView_;
     state.weatherPage = weatherPage_;
+    state.weatherScrollOffset = weatherScrollOffset_;
     state.setupOpen = setupOpen_;
     state.setupActive = wifi_ && wifi_->active();
     state.setupSecondsRemaining = wifi_ ? wifi_->secondsRemaining(now) : 0;
@@ -672,6 +709,7 @@ void RadarUi::invalidate() {
 
 void RadarUi::openSetup() {
   setupOpen_ = true;
+  weatherReportDragging_ = false;
   pinch_.cancel();
   detailOpen_ = false;
   selectedIcao_ = "";
@@ -687,23 +725,27 @@ void RadarUi::handleTouch(uint32_t now) {
   const int sample=readTouchFrame(&frame);
   if (sample==-2) {
     pinch_.cancel();
+    weatherReportDragging_ = false;
     dragConsumed_=touchMoved_=true;
     return;
   }
   if (sample>=0) {
     const bool wasCaptured=pinch_.captured();
-    const PinchUpdate zoom=pinch_.update(frame,radar_->rangeNm(),!setupOpen_ && !detailOpen_ && !weatherOpen_ && !briefingOpen_);
+    const bool globe=flightOpen_ && !flightIdle_ && !flightView_ && !setupOpen_;
+    const PinchUpdate zoom=pinch_.update(frame,globe ? flightZoomRange_ : radar_->rangeNm(),!setupOpen_ && !detailOpen_ && !weatherOpen_ && !briefingOpen_ && (!flightOpen_ || globe));
     if (!wasCaptured && pinch_.captured()) Serial.printf("Pinch begin: contacts=%u range=%u\n",frame.count,radar_->rangeNm());
     if (zoom.consumed) {
+      weatherReportDragging_ = false;
       dragConsumed_=touchMoved_=true;
       touchStartedOnRangeLabel_=false;
       touchWasDown_=frame.count>0;
       if (zoom.commit) {
-        const uint16_t previous=radar_->rangeNm();
-        radar_->setRange(zoom.rangeNm);
-        persistRadarConfig();
+        if (globe) flightZoomRange_=flightZoomRange(zoom.rangeNm);
+        else {
+          radar_->setRange(zoom.rangeNm);
+          persistRadarConfig();
+        }
         forceStateRefresh_=true;
-        Serial.printf("Pinch commit: %u -> %u NM\n",previous,zoom.rangeNm);
       } else if (wasCaptured && !pinch_.captured()) {
         Serial.println("Pinch end: unchanged or cancelled");
       }
@@ -724,23 +766,31 @@ void RadarUi::handleTouch(uint32_t now) {
     touchStartedOnRangeLabel_ = inRangeLabel(primary.x, primary.y);
     dragConsumed_ = false;
     touchMoved_ = false;
+    weatherScrollStart_ = weatherScrollOffset_;
+    weatherReportDragging_ = false;
   } else if (down) {
     lastTouchX_ = primary.x;
     lastTouchY_ = primary.y;
     if (isTouchDrag(touchStartX_, touchStartY_, primary.x, primary.y)) touchMoved_ = true;
-    if (!setupOpen_ && !dragConsumed_ && isSetupSwipe(touchStartX_, touchStartY_, primary.x, primary.y)) {
+    if (weatherOpen_ && weatherView_ && !setupOpen_ &&
+        (weatherReportDragging_ || (!dragConsumed_ && isReportScroll(touchStartX_, touchStartY_, primary.x, primary.y)))) {
+      weatherReportDragging_ = dragConsumed_ = true;
+      weatherScrollOffset_ = reportScrollOffset(weatherScrollStart_, touchStartY_, primary.y, weatherScrollMaximum_);
+    } else if (!setupOpen_ && !dragConsumed_ && isSetupSwipe(touchStartX_, touchStartY_, primary.x, primary.y)) {
       openSetup();
       lastTouchActionMs_ = now;
     } else if (!setupOpen_ && !detailOpen_ && !dragConsumed_) {
-      const int page=briefingOpen_?2:weatherOpen_?1:0;
-      const int next=swipedPage(page,touchStartX_,touchStartY_,primary.x,primary.y);
+      const int page=flightOpen_?3:briefingOpen_?2:weatherOpen_?1:0;
+      const int next=swipedPage(page,touchStartX_,touchStartY_,primary.x,primary.y,true);
       if(next>=0) {
         weatherOpen_=next==1;briefingOpen_=next==2;
+        flightOpen_=next==3;
+        if(page==3 || next==3)flightAutoOpened_=true;
         weatherView_=weatherPage_=briefingType_=briefingPage_=0;
         briefingRaw_=false;lastBriefingSnapshotMs_=0;
         forceStateRefresh_=dragConsumed_=true;
         lastTouchActionMs_=now;
-        Serial.printf("Screen page: %s\n",next==2?"local briefing":next==1?"weather":"radar");
+        Serial.printf("Screen page: %s\n",next==3?"globe":next==2?"local briefing":next==1?"weather":"radar");
       } else if(weatherOpen_ || briefingOpen_) {
         const int direction=reportSwipe(touchStartX_,touchStartY_,primary.x,primary.y);
         if(direction) {
@@ -767,6 +817,16 @@ void RadarUi::handleTouch(uint32_t now) {
           if (action == SetupAction::RetryWifi && wifi_) wifi_->retrySavedNetwork();
         }
         lastTouchActionMs_ = now;
+      } else if (flightOpen_) {
+        const int zoom=flightZoomActionAt(touchStartX_,touchStartY_);
+        if (!flightIdle_ && !flightView_ && zoom && zoom==flightZoomActionAt(lastTouchX_,lastTouchY_)) {
+          flightZoomRange_=stepFlightZoom(flightZoomRange_,zoom);
+        } else if (touchInDetailDismiss(touchStartX_,touchStartY_) && touchInDetailDismiss(lastTouchX_,lastTouchY_)) {
+          flightOpen_=false;
+          flightAutoOpened_=true;
+        } else if(!flightIdle_) flightView_=1-flightView_;
+        forceStateRefresh_=true;
+        lastTouchActionMs_=now;
       } else if (briefingOpen_) {
         const auto action=briefingActionAt(touchStartX_,touchStartY_,briefingRaw_);
         if(action==briefingActionAt(lastTouchX_,lastTouchY_,briefingRaw_)) {
@@ -793,11 +853,9 @@ void RadarUi::handleTouch(uint32_t now) {
       } else if (weatherOpen_) {
         const WeatherAction action = weatherActionAt(touchStartX_, touchStartY_, weatherView_ != 0);
         if (action == weatherActionAt(lastTouchX_, lastTouchY_, weatherView_ != 0)) {
-          if (action == WeatherAction::Metar) { weatherView_ = 1; weatherPage_ = 0; }
-          if (action == WeatherAction::Taf) { weatherView_ = 2; weatherPage_ = 0; }
-          if (action == WeatherAction::Back) { weatherView_ = weatherPage_ = 0; }
-          if (action == WeatherAction::Next) ++weatherPage_;
-          if (action == WeatherAction::Previous && weatherPage_) --weatherPage_;
+          if (action == WeatherAction::Metar) { weatherView_ = 1; weatherPage_ = 0; weatherScrollOffset_ = 0; }
+          if (action == WeatherAction::Taf) { weatherView_ = 2; weatherPage_ = 0; weatherScrollOffset_ = 0; }
+          if (action == WeatherAction::Back) { weatherView_ = weatherPage_ = 0; weatherScrollOffset_ = 0; }
         }
         lastTouchActionMs_ = now;
       } else if (detailOpen_) {
@@ -814,6 +872,7 @@ void RadarUi::handleTouch(uint32_t now) {
       }
     }
     touchStartedOnRangeLabel_ = false;
+    weatherReportDragging_ = false;
   }
   touchWasDown_ = down;
 }

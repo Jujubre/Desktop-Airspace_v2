@@ -1,4 +1,5 @@
 #include "app/Application.h"
+#include "display/SpotpearSmokeDisplay.h"
 #include "network/TlsMemory.h"
 #include "network/CooperativeTlsClient.h"
 
@@ -252,10 +253,12 @@ void Application::begin() {
   networkMutex_ = xSemaphoreCreateMutex();
   Serial.println("Application.begin: config");
   config_.begin();
+  microRadarSmokeLoadAtlas(); // Early display bring-up precedes the LittleFS mount.
   const AppConfig cfg = config_.get();
 
   Serial.println("Application.begin: wifi");
   wifi_.begin(cfg.wifiSsid, cfg.wifiPassword);
+  configTime(0,0,"pool.ntp.org","time.google.com");
 
   Serial.println("Application.begin: radar");
   radar_.configure(cfg);
@@ -268,9 +271,11 @@ void Application::begin() {
   Serial.println("Application.begin: ui");
   weather_.begin();
   briefing_.begin();
-  ui_.begin(&radar_, &config_, &maps_, &wifi_, &weather_, &briefing_);
+  flight_.begin(&config_);
+  remote_.begin(&config_);
+  ui_.begin(&radar_, &config_, &maps_, &wifi_, &weather_, &briefing_, &flight_, &remote_);
   Serial.println("Application.begin: web");
-  web_.begin(&config_, &radar_, &maps_, &providers_, &briefing_);
+  web_.begin(&config_, &radar_, &maps_, &providers_, &briefing_, &flight_, &remote_);
 
   Serial.println("Application.begin: provider task");
   xTaskCreatePinnedToCore(providerTaskEntry, "provider", 7168, this, 1, &providerTaskHandle_, 0);
@@ -279,6 +284,24 @@ void Application::begin() {
   Serial.println("Application.begin: enrichment task");
   xTaskCreatePinnedToCore(enrichmentTaskEntry, "enrich", 10240, this, 1, &enrichmentTaskHandle_, 0);
   xTaskCreatePinnedToCore(weatherTaskEntry, "weather", 10240, this, 0, &weatherTaskHandle_, 0);
+  xTaskCreatePinnedToCore(flightTaskEntry, "flight", 12288, this, 0, nullptr, 0);
+}
+
+void Application::flightTaskEntry(void* arg) { static_cast<Application*>(arg)->flightTask(); }
+
+void Application::flightTask() {
+  while (true) {
+    const bool flightDue=flight_.due(millis()),remoteDue=remote_.due(millis());
+    if ((flightDue||remoteDue) && WiFi.status()==WL_CONNECTED &&
+        !routeLookupWaiting_.load(std::memory_order_relaxed) && tlsHeadroomOk(true)) {
+      if (!networkMutex_ || xSemaphoreTake(networkMutex_,pdMS_TO_TICKS(500))==pdTRUE) {
+        if(remoteDue)remote_.refresh();
+        else flight_.refresh();
+        if (networkMutex_) xSemaphoreGive(networkMutex_);
+      }
+    }
+    vTaskDelay(pdMS_TO_TICKS(1000));
+  }
 }
 
 void Application::loop() {

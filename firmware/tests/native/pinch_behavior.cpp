@@ -1,4 +1,5 @@
 #include "ui/PinchZoom.h"
+#include "ui/FlightControls.h"
 #include "radar/RadarEngine.h"
 #include <cassert>
 #include <cstring>
@@ -125,5 +126,15 @@ int main(int argc,char** argv) {
     }
     assert(saves==1 && radar.rangeNm()==20);
     assert(fabs(radar.snapshotVisibleAircraft()[0].renderX-initial*2)<0.000001);
+  } else if (scenario=="flight_globe") {
+    RadarEngine radar;AppConfig config;config.rangeNm=40;radar.configure(config);
+    PinchZoom pinch;uint16_t range=160;
+    pinch.update(pair(100),range,true);pinch.update(pair(200),range,true);
+    assert(pinch.preview() && flightZoomPermille(pinch.rangeNm())==2000 && radar.rangeNm()==40);
+    const auto zoom=pinch.update(TouchFrame{},range,true);
+    assert(zoom.commit);range=flightZoomRange(zoom.rangeNm);
+    assert(range==80 && radar.rangeNm()==40);
+    pinch.update(pair(),range,true);pinch.update(pair(300),range,true);
+    pinch.cancel();assert(!pinch.update(TouchFrame{},range,true).commit && range==80);
   } else assert(false);
 }

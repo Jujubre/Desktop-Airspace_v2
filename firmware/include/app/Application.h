@@ -13,6 +13,8 @@
 #include "ui/RadarUi.h"
 #include "web/WebServerApp.h"
 #include "weather/WeatherService.h"
+#include "flight/FlightService.h"
+#include "flight/RemoteControlService.h"
 #include "briefing/BriefingService.h"
 
 namespace micro_radar {
@@ -27,6 +29,8 @@ class Application {
   static void mapTaskEntry(void* arg);
   static void enrichmentTaskEntry(void* arg);
   static void weatherTaskEntry(void* arg);
+  static void flightTaskEntry(void* arg);
+  void flightTask();
   void weatherTask();
   void providerTask();
   void mapTask();
@@ -40,6 +44,8 @@ class Application {
   WebServerApp web_;
   WifiSetup wifi_;
   WeatherService weather_;
+  FlightService flight_;
+  RemoteControlService remote_;
   BriefingService briefing_;
   uint32_t lastWifiConfigCheckMs_ {0};
   TaskHandle_t providerTaskHandle_ {nullptr};

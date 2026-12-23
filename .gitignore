@@ -32,3 +32,11 @@ monitor-*.log
 Thumbs.db
 /.vscode
 firmware/out.json
+
+# Remote-control deployment identity and credentials stay operator-local.
+remote-control/node_modules/
+remote-control/.wrangler/
+remote-control/.local/
+remote-control/.dev.vars*
+remote-control/wrangler.local.*
+remote-control/pairing*.json

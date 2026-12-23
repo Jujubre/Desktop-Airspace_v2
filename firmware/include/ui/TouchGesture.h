@@ -11,10 +11,11 @@ struct TouchPoint {
 };
 
 // Three horizontal screens: radar, weather, local briefing.
-inline int swipedPage(int page,int startX,int startY,int x,int y) {
+inline int swipedPage(int page,int startX,int startY,int x,int y,bool includeGlobe=false) {
   const int dx=x-startX,dy=abs(y-startY);
   if(abs(dx)<80 || dy*4>abs(dx)*3)return -1;
-  return (page+(dx<0?1:2))%3;
+  const int count=includeGlobe?4:3;
+  return (page+(dx<0?1:count-1))%count;
 }
 enum class BriefingAction { None, Pireps, Sigmets, Previous, Next, Back, FirstCard, SecondCard };
 inline BriefingAction briefingActionAt(int x,int y,bool raw) {
@@ -39,9 +40,7 @@ enum class WeatherAction { None, Metar, Taf, Back, Previous, Next };
 inline WeatherAction weatherActionAt(uint16_t x, uint16_t y, bool report) {
   if (y < 410 || y > 450) return WeatherAction::None;
   if (report) {
-    if (x >= 96 && x <= 184) return WeatherAction::Previous;
     if (x >= 196 && x <= 284) return WeatherAction::Back;
-    if (x >= 296 && x <= 384) return WeatherAction::Next;
   } else {
     if (x >= 112 && x <= 232) return WeatherAction::Metar;
     if (x >= 248 && x <= 368) return WeatherAction::Taf;
@@ -58,6 +57,15 @@ inline int reportSwipe(int startX, int startY, int x, int y) {
   const int dy = y-startY;
   if (abs(dy) >= 70 && dx*4 <= abs(dy)*3) return dy < 0 ? 1 : -1;
   return 0;
+}
+inline bool isReportScroll(int startX, int startY, int x, int y) {
+  const int dx = abs(x-startX), dy = abs(y-startY);
+  return startX >= 76 && startX <= 404 && startY >= 128 && startY < 388 &&
+         dy > 18 && dx*4 <= dy*3;
+}
+inline uint16_t reportScrollOffset(int startOffset, int startY, int y, int maximum) {
+  const int offset = startOffset + startY - y;
+  return offset < 0 ? 0 : offset > maximum ? maximum : offset;
 }
 
 enum class SetupAction { None, StartWifi, RetryWifi, Back };

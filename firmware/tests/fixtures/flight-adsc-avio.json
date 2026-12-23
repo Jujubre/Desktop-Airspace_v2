@@ -1,0 +1,43 @@
+{
+  "reports": [
+    {
+      "hex": "c827ee",
+      "tail": "ZK-NNF",
+      "t": "A21N",
+      "flight": "NZ0165",
+      "link": "vdl2",
+      "stations": 1,
+      "adsc": {
+        "lat": -33.9035,
+        "lon": 150.9722,
+        "alt_ft": 10128,
+        "timestamp": 1797538337,
+        "sec_past_hour": 737,
+        "report_type": "event",
+        "event": "altitude_range",
+        "accuracy": 6,
+        "redundancy": true,
+        "tcas": true,
+        "source": "libacars"
+      },
+      "message_id": 1797538338476000,
+      "received": 1797538338.289,
+      "desc": "AIRBUS A-321neo",
+      "adsb": {
+        "flight": "ANZ165",
+        "lat": -33.9026,
+        "lon": 150.96811,
+        "alt_baro": 10075,
+        "gs": 235.3,
+        "track": 283.3,
+        "seen_pos": 0.7,
+        "seen": 0.7
+      }
+    }
+  ],
+  "msg": "No error",
+  "now": 1797538341717,
+  "total": 1,
+  "ctime": 1797538340807,
+  "ptime": 0
+}

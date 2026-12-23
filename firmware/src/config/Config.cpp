@@ -1,4 +1,7 @@
 #include "config/Config.h"
+#include "flight/FlightConfig.h"
+#include "flight/AirframesAuth.h"
+#include "config/SetupProgress.h"
 
 #include <LittleFS.h>
 #include <ArduinoJson.h>
@@ -8,7 +11,13 @@ namespace {
 constexpr const char* kConfigPath = "/config.json";
 constexpr const char* kTempPath = "/config.tmp";
 constexpr const char* kLittleFsPartition = "assets";
-constexpr uint16_t kSupportedSchema = 13;
+constexpr uint16_t kSupportedSchema = 14;
+class SaveLock {
+ public:
+  explicit SaveLock(SemaphoreHandle_t mutex):mutex_(mutex){if(mutex_)xSemaphoreTake(mutex_,portMAX_DELAY);}
+  ~SaveLock(){if(mutex_)xSemaphoreGive(mutex_);}
+ private:SemaphoreHandle_t mutex_;
+};
 
 bool mountConfigFs() {
   return LittleFS.begin(true, "/littlefs", 10, kLittleFsPartition);
@@ -17,6 +26,7 @@ bool mountConfigFs() {
 
 ConfigManager::ConfigManager() {
   mutex_ = xSemaphoreCreateMutex();
+  saveMutex_ = xSemaphoreCreateMutex();
 }
 
 void ConfigManager::lock() const {
@@ -46,12 +56,14 @@ bool ConfigManager::begin() {
   config_.schemaVersion = loadedSchema > kSupportedSchema ? kSupportedSchema : loadedSchema;
   config_.wifiSsid = doc["wifiSsid"] | "";
   config_.wifiPassword = doc["wifiPassword"] | "";
+  readSetupProgress(doc,config_);
   config_.homeLat = doc["homeLat"] | config_.homeLat;
   config_.homeLon = doc["homeLon"] | config_.homeLon;
   config_.locationName = doc["locationName"] | config_.locationName;
   config_.timeZone = doc["timeZone"] | config_.timeZone;
   config_.localReceiverUrl = doc["localReceiverUrl"] | "";
   config_.geoapifyApiKey = doc["geoapifyApiKey"] | "";
+  config_.airframesApiKey = doc["airframesApiKey"] | "";
   config_.mapBrightness = doc["mapBrightness"] | config_.mapBrightness;
   config_.rangeNm = doc["rangeNm"] | config_.rangeNm;
   config_.mapEnabled = true;
@@ -106,6 +118,7 @@ bool ConfigManager::begin() {
   config_.cardinalLabelColor = doc["cardinalLabelColor"] | config_.labelColor;
   config_.ordinalLabelColor = doc["ordinalLabelColor"] | config_.labelColor;
   config_.highlightCallsign = doc["highlightCallsign"] | "";
+  readFlightConfig(doc,config_);
   config_.highlightColor = doc["highlightColor"] | config_.highlightColor;
   config_.rangeRingLabelsEnabled = doc["rangeRingLabelsEnabled"] | config_.rangeRingLabelsEnabled;
   config_.brightness = doc["brightness"] | config_.brightness;
@@ -236,6 +249,10 @@ bool ConfigManager::begin() {
     config_.enabledRangesNm.clear();
     for (uint16_t range : doc["enabledRangesNm"].as<JsonArray>()) config_.enabledRangesNm.push_back(range);
   }
+  if (loadedSchema<14) {
+    config_.schemaVersion=kSupportedSchema;
+    saveAtomic(config_);
+  }
   return true;
 }
 
@@ -247,6 +264,14 @@ AppConfig ConfigManager::get() const {
 }
 
 bool ConfigManager::validate(const AppConfig& config, String* error) const {
+  if (!flight::validAirframesApiKey(config.airframesApiKey.c_str())) {
+    if (error) *error = "Airframes key: use at most 512 printable characters without spaces";
+    return false;
+  }
+  if (!validFlightConfig(config)) {
+    if (error) *error = "Follow mode: use a name (max 48 bytes), flight/callsign (3-8 letters/digits), and a valid UTC date";
+    return false;
+  }
   if (config.schemaVersion > kSupportedSchema) {
     if (error) *error = "Unsupported configuration schema";
     return false;
@@ -334,6 +359,29 @@ bool ConfigManager::validate(const AppConfig& config, String* error) const {
 }
 
 bool ConfigManager::saveAtomic(const AppConfig& config) {
+  SaveLock saving(saveMutex_);
+  return writeAtomic(config);
+}
+
+bool ConfigManager::saveFlightAtomic(const flight::Target& target) {
+  if(!flight::valid(target))return false;
+  SaveLock saving(saveMutex_);
+  AppConfig current=get();
+  current.followEnabled=target.enabled;current.followAutoSwitch=target.autoSwitch;
+  current.followName=target.name;current.followFlight=target.number;
+  current.followCallsign=target.callsign;current.followDate=target.date;
+  return writeAtomic(current);
+}
+
+bool ConfigManager::finishFlightAtomic(const flight::Target& expected) {
+  SaveLock saving(saveMutex_);
+  AppConfig current=get();
+  if(!current.followEnabled || !expected.enabled || !flight::sameJourney(flightTarget(current),expected))return false;
+  current.followEnabled=false;
+  return writeAtomic(current);
+}
+
+bool ConfigManager::writeAtomic(const AppConfig& config) {
   String error;
   if (!validate(config, &error)) return false;
 
@@ -346,12 +394,14 @@ bool ConfigManager::saveAtomic(const AppConfig& config) {
   doc["schemaVersion"] = config.schemaVersion;
   doc["wifiSsid"] = config.wifiSsid;
   doc["wifiPassword"] = config.wifiPassword;
+  writeSetupProgress(doc,config);
   doc["homeLat"] = config.homeLat;
   doc["homeLon"] = config.homeLon;
   doc["locationName"] = config.locationName;
   doc["timeZone"] = config.timeZone;
   doc["localReceiverUrl"] = config.localReceiverUrl;
   doc["geoapifyApiKey"] = config.geoapifyApiKey;
+  doc["airframesApiKey"] = config.airframesApiKey;
   doc["mapBrightness"] = config.mapBrightness;
   doc["rangeNm"] = config.rangeNm;
   doc["mapEnabled"] = config.mapEnabled;
@@ -406,6 +456,7 @@ bool ConfigManager::saveAtomic(const AppConfig& config) {
   doc["cardinalLabelColor"] = config.cardinalLabelColor;
   doc["ordinalLabelColor"] = config.ordinalLabelColor;
   doc["highlightCallsign"] = config.highlightCallsign;
+  writeFlightConfig(doc,config);
   doc["highlightColor"] = config.highlightColor;
   doc["rangeRingLabelsEnabled"] = config.rangeRingLabelsEnabled;
   doc["brightness"] = config.brightness;
@@ -431,7 +482,6 @@ bool ConfigManager::saveAtomic(const AppConfig& config) {
     return false;
   }
   file.close();
-  LittleFS.remove(kConfigPath);
   if (!LittleFS.rename(kTempPath, kConfigPath)) {
     Serial.println("ConfigManager: failed to rename temporary config file");
     return false;

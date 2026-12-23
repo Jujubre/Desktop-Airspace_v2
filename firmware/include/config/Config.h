@@ -6,6 +6,7 @@
 #include <vector>
 
 namespace micro_radar {
+namespace flight { struct Target; }
 
 enum class Units : uint8_t { Nautical, Metric };
 enum class ThemeMode : uint8_t { Light, Dark, AutoSun };
@@ -14,15 +15,18 @@ enum class MapStyle : uint8_t { DarkMatter, OSMBrightGrey, OSMBright, Positron }
 enum class AircraftLabelMode : uint8_t { CallsignOnly, Basic, Full, Off };
 
 struct AppConfig {
-  uint16_t schemaVersion {13};
+  uint16_t schemaVersion {14};
   String wifiSsid;
   String wifiPassword;
+  bool setupCompleted {false};
+  bool locationConfigured {false};
   double homeLat {32.0853};
   double homeLon {34.7818};
   String locationName {""};
   String timeZone {"Asia/Jerusalem"};
   String localReceiverUrl;
   String geoapifyApiKey;
+  String airframesApiKey;
   MapStyle mapStyle {MapStyle::DarkMatter};
   uint8_t mapBrightness {100};
   Units units {Units::Nautical};
@@ -84,6 +88,12 @@ struct AppConfig {
   bool rangeRingLabelsEnabled {true};
   AircraftLabelMode aircraftLabelMode {AircraftLabelMode::Full};
   String highlightCallsign;
+  bool followEnabled {false};
+  bool followAutoSwitch {true};
+  String followName {"Phil"};
+  String followFlight;
+  String followCallsign;
+  String followDate;
   uint32_t highlightColor {0xFF00FF};
   ProviderMode providerMode {ProviderMode::Automatic};
   String adminPasswordHash;
@@ -96,14 +106,18 @@ class ConfigManager {
   AppConfig get() const;
   bool validate(const AppConfig& config, String* error) const;
   bool saveAtomic(const AppConfig& config);
+  bool saveFlightAtomic(const flight::Target& target);
+  bool finishFlightAtomic(const flight::Target& expected);
   bool factoryReset();
 
  private:
   void lock() const;
   void unlock() const;
+  bool writeAtomic(const AppConfig& config);
 
   AppConfig config_;
   mutable SemaphoreHandle_t mutex_ {nullptr};
+  SemaphoreHandle_t saveMutex_ {nullptr};
 };
 
 }  // namespace micro_radar

@@ -10,6 +10,14 @@ The idea came from looking at existing aircraft-radar display projects: some wer
 
 
 
+## Phone configuration
+
+Open the address shown on the radar from a phone on the same Wi-Fi. The French panel has separate **Accueil**, **Connexion**, **Radar**, **Cartes**, **Suivi de vol**, **Affichage**, and **Appareil** sections. Existing settings remain in place. Radar and display changes save only the section you edit; Wi-Fi, location, API keys and flights have explicit save buttons.
+
+A new module opens a first-run assistant: Wi-Fi → confirmed installation location → optional Geoapify map key → optional Airframes key → optional flight → summary. You can skip the optional services, pause, resume or relaunch it from Accueil. Its completion is saved on the device. Existing configured modules open the overview instead of being forced through onboarding. The phone may need to rejoin the home Wi-Fi and use the address shown on the radar after the setup hotspot closes.
+
+**Cartes** and **Suivi de vol** include beginner account/key creation guides with direct official links. Flight controls stay unavailable until an Airframes key is saved; the key is not claimed valid until a real provider request succeeds. Key values never return in status or backups. See [phone setup behavior and validation](docs/phone-setup.md).
+
 ## Hardware
 
 Required:
@@ -64,27 +72,29 @@ The screen should boot into Desktop Airspace.
 
 ## First Setup
 
-1. Power on the device.
-2. Connect your phone or computer to the setup Wi-Fi network:
+1. Power on the radar. Open its Setup screen (swipe down from the radar) and start Wi-Fi setup there.
+2. Connect your phone to the **DesktopAirspace-Setup** hotspot, then open **http://192.168.4.1**.
+3. Follow the first-run assistant to connect a 2.4 GHz Wi-Fi network and confirm the installation location.
+4. After the radar connects, rejoin that Wi-Fi on your phone and open the address shown on the radar.
+5. Continue with the optional Geoapify map key and Airframes flight tracking, or skip them and finish. Both key guides are included in the panel.
 
-```text
-DesktopAirspace-Setup
-```
+The setup hotspot must be started on the radar; it does not open automatically after disconnection. Existing configured devices open **Accueil**, where the assistant can be relaunched. Full instructions: [phone setup](docs/phone-setup.md).
 
-3. Open the control panel (via any browser):
+### Follow a flight: Where in the Air is...?
 
-```text
-http://192.168.4.1
-```
+The optional **Atlas naturel** globe uses an offline Natural Earth II texture. After installing the firmware, run `python tools/install_flight_atlas.py http://LOCAL-DEVICE-IP` and restart the module. See [texture, public-domain data and reproducible installation](assets/flight/README.md). OTA updates preserve the texture and settings.
 
-In the control panel set at minimum the following:
+The new prototype follows one flight worldwide using free public sources, independently of the local radar radius. In the local phone panel, open **Suivi de vol**, configure Airframes first, then enter the traveller name, flight number and **UTC departure day** and choose **Enregistrer le vol**. An optional radio callsign override handles flight numbers that cannot be resolved automatically.
 
-**In Setup tab:**
-- Wi-Fi network name and password.
-- Your latitude and longitude (you can learn your lat/lon from [here](https://www.latlong.net/my-location-latitude-longitude))
-  
-**In Preferences tab:**
-- Geoapify API key for map images and airport markers (see next section for info).
+Swipe right from the radar to open follow mode, tap to switch between the round globe and synthetic cockpit, and swipe left or tap **Back to radar** to return. The globe follows the aircraft, keeps north up, and hides the far side of the Earth; it handles polar and Pacific flights without a flat-map seam. Automatic opening accepts recent airborne reports or plausible motion inferred from them. Position age and source remain visible. Estimated movement is labelled and drawn with a dotted amber segment; it continues with an approximate label after 15 minutes and a very approximate label after an hour. An expanding halo indicates age, not a guaranteed error radius. Pinch or tap +/− to zoom the globe from 1x to 8x. The glass cockpit uses a simulated horizon, ground-speed/altitude tapes, a track ribbon and city/distance labels. Historical altitude is marked LAST with its age; missing altitude stays unavailable. Speed inferred from two reports is labelled DERIVED. Reference airports are not a confirmed itinerary.
+
+Positions use the [Airframes API](https://docs.airframes.io/api/) with your own API key at most once every three minutes, with a persistent cooldown and longer waits on errors or provider limits. Several reports are retrieved together to infer motion despite duplicate receiver reports. Configure a dedicated Airframes key from the local phone panel under **Suivi de vol → Connecter Airframes**. Message searches currently require **Full access** scope because they use POST. The key is stored on the device, sent only to Airframes over certificate-verified HTTPS, and excluded from public responses, preference exports and the Internet relay. An empty field preserves it; use **Retirer la clé enregistrée** and save to delete it. Without a key, tracking waits for configuration. A single continuously running module makes at most 480 requests per 24 hours, within the current free 500/day account allowance if other clients do not consume it. No paid subscription is required for that usage. Availability over oceans depends on community data; continuous coverage is not guaranteed. Confirmed schedules and authoritative ETA are not implemented. When Airframes confirms arrival for the exact tracked journey, the module disables its tracking, remembers completion and returns the flight screen to radar. See [API comparison, operating limits and validation](docs/follow-flight.md).
+
+### Change a flight from another location
+
+The optional [remote-control relay and phone page](remote-control/README.md) let you change the traveller name, flight number, UTC day and tracking activation while the radar is on another Wi-Fi network. Each person deploys the relay on **their own Cloudflare account** and pairs their own module once. The public repository and generic firmware contain no maintainer account, backend address or access key. Basic local radar use does not require the relay.
+
+The device checks its relay every minute over authenticated HTTPS and keeps its settings while offline. The phone distinguishes settings saved at the relay from settings received by the module. The relay has separate editor/device access, bounded commands and a reproducible deployment guide. Operator-only configuration and private pairing files are ignored by Git. See [the setup guide](remote-control/README.md) and [security notes](SECURITY.md).
 
 ### Map API Key
 
@@ -92,9 +102,9 @@ Desktop Airspace uses [Geoapify](https://myprojects.geoapify.com/register) for t
 
 To enable it:
 
-1. Create a Geoapify account using **FREE** plan and create an API key.
-3. Open the Desktop Airspace control panel.
-4. Go to **Preferences** / **Map** and paste the key into **Geoapify API Key**.
+1. Create a free Geoapify account and a project; its **API keys** tab contains the generated key.
+2. Open **Cartes** in the radar’s local panel.
+3. Paste the key and choose **Enregistrer la clé de carte**. The panel also includes the complete beginner guide.
 
 ## Use
 

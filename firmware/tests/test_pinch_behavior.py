@@ -19,7 +19,7 @@ def pinch_binary(tmp_path_factory):
     return binary
 
 @pytest.mark.parametrize("scenario", [
-    "decode","config","commit","noise_and_limits","identities_and_rotation","cancellation","radar_integration",
+    "decode","config","commit","noise_and_limits","identities_and_rotation","cancellation","radar_integration","flight_globe",
 ])
 def test_pinch_behavior(pinch_binary,scenario):
     subprocess.run([str(pinch_binary),scenario],check=True)

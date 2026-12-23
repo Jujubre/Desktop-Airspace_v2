@@ -86,7 +86,8 @@ void drawWeatherReport(const micro_radar::WeatherSnapshot& data,uint16_t text,ui
   const bool metar=displayState().weatherView==1;
   const char* raw=metar ? data.rawMetar : data.rawTaf;
   const bool available=metar ? data.hasMetar : data.hasTaf;
-  const uint8_t pages=weather::reportPages(raw), page=min<uint8_t>(displayState().weatherPage,pages-1);
+  const uint16_t maximum=weather::reportMaxScroll(raw);
+  const uint16_t scroll=min<uint16_t>(displayState().weatherScrollOffset,maximum);
   char label[64] {};
   snprintf(label,sizeof(label),"%s %s",metar ? "METAR" : "TAF",metar ? data.metarStation : data.tafStation);
   drawCenteredText(64,label,accent,2);
@@ -102,31 +103,34 @@ void drawWeatherReport(const micro_radar::WeatherSnapshot& data,uint16_t text,ui
     drawTextSoft(253,109,"WX",weatherInkColor(ReportInk::Weather));
     drawTextSoft(297,109,"TIME",weatherInkColor(ReportInk::Time));
     drawTextSoft(351,109,"QNH",weatherInkColor(ReportInk::Pressure));
-    char lines[10][27] {};
-    ReportInk inks[10][26] {};
-    weather::reportLines(raw,page*10,lines,10,inks);
-    for (unsigned i=0;i<10;++i) {
+    char lines[12][27] {};
+    ReportInk inks[12][26] {};
+    weather::reportLines(raw,scroll/weather::kReportLineHeight,lines,12,inks);
+    for (unsigned i=0;i<12;++i) {
       int x=84;
+      const int y=weather::kReportTop+static_cast<int>(i)*weather::kReportLineHeight-scroll%weather::kReportLineHeight;
       for (unsigned c=0;lines[i][c] && c<26;++c) {
-        char glyph[2] {lines[i][c],0};
-        drawTextSoft(x,128+i*25,glyph,weatherInkColor(inks[i][c]),2);
+        const auto glyph=micro_radar::text::Glyph{static_cast<uint32_t>(lines[i][c]),micro_radar::text::None};
+        drawChar(x+1,y+1,glyph,rgb565(0,0,0),2,76,404,weather::kReportTop,weather::kReportBottom);
+        drawChar(x,y,glyph,weatherInkColor(inks[i][c]),2,76,404,weather::kReportTop,weather::kReportBottom);
         x+=textAdvance(lines[i][c])*2;
       }
     }
-    snprintf(label,sizeof(label),"PAGE %u / %u%s",page+1,pages,
-             (metar ? data.metarTruncated : data.tafTruncated) ? " - REPORT TRUNCATED" : "");
+    if (maximum) {
+      const int height=weather::kReportBottom-weather::kReportTop;
+      const int thumb=max(18,height*height/(height+maximum));
+      fillRoundRectAlpha(406,weather::kReportTop,3,height,1,rgb565(16,39,55),255);
+      fillRoundRectAlpha(406,weather::kReportTop+(height-thumb)*scroll/maximum,3,thumb,1,accent,255);
+    }
+    snprintf(label,sizeof(label),"%s",(metar ? data.metarTruncated : data.tafTruncated) ? "REPORT TRUNCATED" : maximum ? "SWIPE UP / DOWN" : "");
     drawCenteredText(394,label,muted,1);
   } else {
     drawWeatherIcon(240,205,80,WeatherIcon::Unknown);
     drawCenteredText(272,metar ? "NO METAR AVAILABLE" : "NO TAF AVAILABLE",text,2);
     drawCenteredText(304,data.loading ? "LOADING..." : data.status,muted,1);
   }
-  fillRoundRectAlpha(104,410,80,34,10,rgb565(16,39,55),255);
   fillRoundRectAlpha(196,410,88,34,10,rgb565(16,56,65),255);
-  fillRoundRectAlpha(296,410,80,34,10,rgb565(16,39,55),255);
-  weatherCenteredAt(144,421,"PREV",page>0 ? text : muted);
   weatherCenteredAt(240,421,"BACK",text);
-  weatherCenteredAt(336,421,"NEXT",page+1<pages ? text : muted);
 }
 void drawWeatherPage() {
   using namespace micro_radar;

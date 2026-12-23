@@ -2,6 +2,7 @@
 #include "../firmware/tests/native/RendererHardware.h"
 #else
 #include <Arduino.h>
+#include <LittleFS.h>
 
 #include "driver/gpio.h"
 #include "driver/ledc.h"
@@ -18,6 +19,10 @@
 #include "../firmware/include/weather/WeatherFormat.h"
 #include "../firmware/include/briefing/BriefingFormat.h"
 #include "../firmware/include/map/MapRaster.h"
+#include "../firmware/include/flight/FlightGeometry.h"
+#include "../firmware/include/flight/FlightPlaces.h"
+#include "../firmware/include/flight/FlightAtlas.h"
+#include "third_party/qrcodegen/qrcodegen.inc"
 
 #include <string.h>
 #include "../firmware/include/text/Utf8.h"
@@ -28,7 +33,7 @@ constexpr int kHeight = 480;
 constexpr int kScopeRadius = 236;
 constexpr int kScopeEdgeRadius = 235;
 constexpr int kProjectionRadius = 232;
-constexpr const char* kRendererRevision = "layered-r34-map-publish";
+constexpr const char* kRendererRevision = "layered-r53-settings-assistant";
 
 #ifndef MICRO_RADAR_NATIVE_RENDER
 constexpr gpio_num_t kSpiCs = GPIO_NUM_42;
@@ -1279,7 +1284,7 @@ void drawGlyphCell(int x, int y, int w, int h, uint16_t color, uint8_t style) {
 }
 
 void drawChar(int x, int y, micro_radar::text::Glyph glyph, uint16_t color, int scale = 1,
-              int clipLeft = 0, int clipRight = kWidth) {
+              int clipLeft = 0, int clipRight = kWidth, int clipTop = 0, int clipBottom = kHeight) {
   const char c = static_cast<char>(glyph.base);
   const uint8_t style = displayState().fontStyle > 2 ? 0 : displayState().fontStyle;
   const uint8_t width = glyphPixelWidth(c);
@@ -1291,7 +1296,9 @@ void drawChar(int x, int y, micro_radar::text::Glyph glyph, uint16_t color, int 
       if (bits & (1 << (4 - col))) {
         const int left = max(clipLeft, x + col * scale);
         const int right = min(clipRight, x + (col + 1) * scale);
-        if (right > left) drawGlyphCell(left, y + row * scale, right - left, scale, color, style);
+        const int top = max(clipTop, y + row * scale);
+        const int bottom = min(clipBottom, y + (row + 1) * scale);
+        if (right > left && bottom > top) drawGlyphCell(left, top, right - left, bottom - top, color, style);
       }
     }
   }
@@ -1447,38 +1454,6 @@ void drawPill(int x, int y, int w, int h, uint16_t border, uint16_t fill) {
   drawCircle(x + w - r, y + r, r, border);
   fillRect(x + r, y, w - h, 2, border);
   fillRect(x + r, y + h - 2, w - h, 2, border);
-}
-
-void rotatedPoint(int cx, int cy, float forward, float side, float heading, float scale, int* outX, int* outY) {
-  const float ux = cosf(heading);
-  const float uy = sinf(heading);
-  const float sx = -uy;
-  const float sy = ux;
-  *outX = cx + static_cast<int>(roundf((ux * forward + sx * side) * scale));
-  *outY = cy + static_cast<int>(roundf((uy * forward + sy * side) * scale));
-}
-
-void drawAircraftSilhouette(int cx, int cy, float heading, float scale, uint16_t color, uint8_t alpha) {
-  int noseX, noseY, bodyLX, bodyLY, bodyRX, bodyRY, tailX, tailY;
-  int wingLX, wingLY, wingRX, wingRY, wingBackLX, wingBackLY, wingBackRX, wingBackRY;
-  int tailLX, tailLY, tailRX, tailRY;
-  rotatedPoint(cx, cy, 15, 0, heading, scale, &noseX, &noseY);
-  rotatedPoint(cx, cy, -8, 0, heading, scale, &tailX, &tailY);
-  rotatedPoint(cx, cy, 6, -3, heading, scale, &bodyLX, &bodyLY);
-  rotatedPoint(cx, cy, 6, 3, heading, scale, &bodyRX, &bodyRY);
-  rotatedPoint(cx, cy, 1, -12, heading, scale, &wingLX, &wingLY);
-  rotatedPoint(cx, cy, 1, 12, heading, scale, &wingRX, &wingRY);
-  rotatedPoint(cx, cy, -4, -4, heading, scale, &wingBackLX, &wingBackLY);
-  rotatedPoint(cx, cy, -4, 4, heading, scale, &wingBackRX, &wingBackRY);
-  rotatedPoint(cx, cy, -9, -6, heading, scale, &tailLX, &tailLY);
-  rotatedPoint(cx, cy, -9, 6, heading, scale, &tailRX, &tailRY);
-  drawFilledTriangleAlpha(noseX, noseY, wingLX, wingLY, wingBackLX, wingBackLY, color, alpha);
-  drawFilledTriangleAlpha(noseX, noseY, wingBackRX, wingBackRY, wingRX, wingRY, color, alpha);
-  drawFilledTriangleAlpha(noseX, noseY, bodyLX, bodyLY, tailX, tailY, color, alpha);
-  drawFilledTriangleAlpha(noseX, noseY, tailX, tailY, bodyRX, bodyRY, color, alpha);
-  drawFilledTriangleAlpha(tailX, tailY, tailLX, tailLY, bodyLX, bodyLY, color, static_cast<uint8_t>(alpha * 7 / 10));
-  drawFilledTriangleAlpha(tailX, tailY, bodyRX, bodyRY, tailRX, tailRY, color, static_cast<uint8_t>(alpha * 7 / 10));
-  drawLineAlpha(noseX, noseY, tailX, tailY, boost565(color, 135), min(255, alpha + 35));
 }
 
 void drawAircraftMarker(const MicroRadarDisplayAircraft& ac, uint16_t color) {
@@ -1774,6 +1749,7 @@ void drawSetupPage() {
 
 #include "WeatherPage.inc"
 #include "BriefingPage.inc"
+#include "FlightPage.inc"
 
 void drawAircraftLayer(uint16_t first, uint16_t last) {
   const bool light = displayState().lightTheme;
@@ -1933,6 +1909,34 @@ bool stepAircraftScene(uint32_t backgroundHash, uint32_t aircraftHash, uint32_t 
 }
 
 void drawFrame() {
+  if (displayState().flightOpen && !displayState().setupOpen) {
+    const bool idle=micro_radar::flight::idleDisplay(displayState().followedFlight);
+    if(idle!=flight_idle_active){resetFlightGlobe();flight_idle_active=idle;flight_cache_valid=false;}
+    const bool globeChanged=!idle && !displayState().flightView && prepareFlightGlobe(displayState().followedFlight);
+    uint32_t h=2166136261UL;
+    if(idle)h=hashBytes(h,displayState().followedFlight.target.name,strlen(displayState().followedFlight.target.name));
+    else h=hashBytes(h,&displayState().followedFlight,sizeof(displayState().followedFlight));
+    h=hashBytes(h,&displayState().flightView,sizeof(displayState().flightView));
+    h=hashBytes(h,&displayState().flightZoomPermille,sizeof(displayState().flightZoomPermille));
+    h=hashBytes(h,&displayState().displayRotation,sizeof(displayState().displayRotation));
+    h=hashBytes(h,&displayState().wifiConnected,sizeof(displayState().wifiConnected));
+    h=hashBytes(h,&displayState().brightness,sizeof(displayState().brightness));
+    const uint32_t age=micro_radar::flight::positionAge(displayState().followedFlight,millis());
+    if(!idle)h=hashBytes(h,&age,sizeof(age));
+    if(idle){const uint32_t tick=millis()/100;h=hashBytes(h,&tick,sizeof(tick));h=hashBytes(h,displayState().flightSetupUrl,strlen(displayState().flightSetupUrl));}
+    applyBacklightBrightness(displayState().brightness);
+    if (!flight_cache_valid || flight_cache_hash!=h || globeChanged) {
+      drawFlightPage();
+      setOutputBrightness(displayState().brightness);
+      flushFullFrame();
+      flight_cache_hash=h;
+      flight_cache_valid=true;
+    }
+    setup_cache_valid=weather_cache_valid=briefing_cache_valid=detail_cache_valid=false;
+    scene_cache_valid=scene_build_active=scene_build_publishing=previous_dynamic_rect_valid=false;
+    return;
+  }
+  if (flight_cache_valid) { flight_cache_valid=false; static_cache_valid=false; resetFlightGlobe();flight_idle_active=false; }
   if (displayState().setupOpen) {
     uint32_t h = 2166136261UL;
     h = hashBytes(h, &displayState().setupActive, sizeof(displayState().setupActive));
@@ -1998,6 +2002,7 @@ void drawFrame() {
     h = hashBytes(h, &displayState().weatherLocalTime, sizeof(displayState().weatherLocalTime));
     h = hashBytes(h, &displayState().weatherView, sizeof(displayState().weatherView));
     h = hashBytes(h, &displayState().weatherPage, sizeof(displayState().weatherPage));
+    h = hashBytes(h, &displayState().weatherScrollOffset, sizeof(displayState().weatherScrollOffset));
     h = hashBytes(h, &displayState().displayRotation, sizeof(displayState().displayRotation));
     h = hashBytes(h, &displayState().brightness, sizeof(displayState().brightness));
     h = hashBytes(h, &displayState().wifiConnected, sizeof(displayState().wifiConnected));
@@ -2269,7 +2274,26 @@ void drawFrame() {
 }
 }  // namespace
 
+const char* microRadarSmokeRendererRevision() { return kRendererRevision; }
+bool microRadarSmokeAtlasReady() { return flight_atlas.ready(); }
+uint32_t microRadarSmokeGlobePreviewMicros() { return flight_globe_preview_us; }
+uint32_t microRadarSmokeIdleFrames() { return flight_idle_frames; }
+uint32_t microRadarSmokeIdleMicros() { return flight_idle_render_us; }
+
 #ifndef MICRO_RADAR_NATIVE_RENDER
+bool microRadarSmokeLoadAtlas() {
+  if(flight_atlas.ready())return true;
+  // Immutable PSRAM texture: no filesystem access or allocation during zoom.
+  File atlasFile=LittleFS.open(micro_radar::flight::kAtlasPath,"r");
+  if(atlasFile && atlasFile.size()==micro_radar::flight::kAtlasBytes) {
+    auto* bytes=static_cast<uint8_t*>(heap_caps_malloc(micro_radar::flight::kAtlasBytes,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT));
+    if(bytes && (atlasFile.read(bytes,micro_radar::flight::kAtlasBytes)!=micro_radar::flight::kAtlasBytes || !flight_atlas.open(bytes,micro_radar::flight::kAtlasBytes,[](){vTaskDelay(1);}))) {heap_caps_free(bytes);bytes=nullptr;}
+    Serial.printf("Natural atlas: %s\n",flight_atlas.ready()?"loaded in PSRAM":"fallback");
+  }
+  atlasFile.close();
+  return flight_atlas.ready();
+}
+
 bool microRadarSmokeBegin() {
   if (panel && framebuffer) {
     Serial.println("Desktop Airspace display already initialized");
@@ -2301,6 +2325,7 @@ bool microRadarSmokeBegin() {
   flush_stripe = static_cast<uint16_t*>(heap_caps_malloc(kWidth * 12 * sizeof(uint16_t), MALLOC_CAP_DMA | MALLOC_CAP_8BIT));
   if (!flush_stripe) flush_stripe = static_cast<uint16_t*>(heap_caps_malloc(kWidth * 12 * sizeof(uint16_t), MALLOC_CAP_8BIT));
   Serial.printf("Partial flush stripe: %s\n", flush_stripe ? "enabled" : "unavailable");
+
   dirty_framebuffer = static_cast<uint16_t*>(heap_caps_malloc(kDirtyBufferMaxPixels * sizeof(uint16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
   Serial.printf("Packed dirty buffer: %s\n", dirty_framebuffer ? "enabled" : "unavailable");
 

@@ -3,6 +3,7 @@
 #include <stdint.h>
 #include "aircraft/RouteLookup.h"
 #include "weather/WeatherData.h"
+#include "flight/FlightTrack.h"
 #include "briefing/BriefingData.h"
 
 constexpr uint16_t MICRO_RADAR_MAX_DISPLAY_AIRCRAFT = 48;
@@ -141,11 +142,17 @@ struct MicroRadarDisplayState {
   uint16_t rasterRangeNm;
   uint8_t mapBrightness;
   bool detailOpen;
+  bool flightOpen;
+  uint8_t flightView;
+  uint16_t flightZoomPermille;
+  micro_radar::flight::Snapshot followedFlight;
+  char flightSetupUrl[320];
   char weatherTimeZone[64];
   bool weatherLocalTime;
   bool weatherOpen;
   uint8_t weatherView;
   uint8_t weatherPage;
+  uint16_t weatherScrollOffset;
   micro_radar::WeatherSnapshot weather;
   const micro_radar::BriefingSnapshot* briefing;
   bool briefingOpen;
@@ -171,6 +178,12 @@ struct MicroRadarDisplayState {
 };
 
 bool microRadarSmokeBegin();
+bool microRadarSmokeLoadAtlas();
+const char* microRadarSmokeRendererRevision();
+bool microRadarSmokeAtlasReady();
+uint32_t microRadarSmokeGlobePreviewMicros();
+uint32_t microRadarSmokeIdleFrames();
+uint32_t microRadarSmokeIdleMicros();
 void microRadarSmokeTick();
 bool microRadarSmokeFrameReady();
 void microRadarSmokeSetState(const MicroRadarDisplayState& state);

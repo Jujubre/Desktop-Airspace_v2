@@ -1,0 +1,10 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "airspace-remote",
+  "main": "src/worker.mjs",
+  "compatibility_date": "2026-12-17",
+  "workers_dev": true,
+  "assets": { "directory": "./public", "binding": "ASSETS", "run_worker_first": true },
+  "kv_namespaces": [{ "binding": "CONTROL", "id": "REPLACE_IN_IGNORED_LOCAL_CONFIG" }],
+  "observability": { "enabled": false }
+}

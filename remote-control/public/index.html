@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#07141c"><meta name="referrer" content="no-referrer">
+  <title>Where in the Air · Commande du radar</title>
+  <link rel="icon" href="/icon.svg" type="image/svg+xml"><link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+<main>
+  <header class="brand"><img src="/icon.svg" width="46" height="46" alt=""><div><p class="eyebrow">AIRSPACE REMOTE</p><p class="brand-name">Le radar de la famille</p></div><button id="forget" class="text-button" hidden>Déconnecter</button></header>
+  <section class="intro"><p class="eyebrow">WHERE IN THE AIR IS…?</p><h1>Un vol.<br>Un petit lien avec toi.</h1><p class="lead">Choisis le voyage à suivre. Le radar reçoit tes réglages, même à l’autre bout du monde.</p></section>
+  <section id="access" class="card" hidden><h2>Ouvrir ta commande privée</h2><p>Utilise le lien reçu lors de l’appairage du radar. Il donne accès à ce module uniquement.</p><form id="accessForm"><label for="accessLink">Lien de commande privé</label><input id="accessLink" type="password" autocomplete="off" spellcheck="false" placeholder="Colle ton lien ici" required><button class="primary" type="submit">Ouvrir le radar</button></form></section>
+  <section id="control" hidden>
+    <div class="status-card" aria-live="polite"><div class="radar-icon" aria-hidden="true"><span></span></div><div><p id="connection" class="status-title">Connexion au relais…</p><p id="delivery" class="secondary">Vérification des derniers réglages</p></div></div>
+    <form id="settingsForm" class="card">
+      <fieldset id="settingsFields" disabled>
+        <div class="card-heading"><h2>Le prochain voyage</h2><span class="pill">ACCÈS PRIVÉ</span></div>
+        <label for="name">Nom affiché sur le radar</label><input id="name" name="name" maxlength="24" placeholder="Phil" autocomplete="given-name" required>
+        <div class="field-row"><div><label for="flight">Numéro de vol</label><input id="flight" name="flight" maxlength="8" placeholder="AF174" autocapitalize="characters" autocomplete="off" spellcheck="false"></div><div><label for="date">Départ <span class="secondary">(jour UTC)</span></label><input id="date" name="date" type="date" min="2024-01-01" max="2099-12-31" required></div></div>
+        <label class="switch-row" for="enabled"><span>Suivre ce vol<small>Désactive pour arrêter le suivi à distance.</small></span><input id="enabled" name="enabled" type="checkbox" checked role="switch"></label>
+        <details><summary>Options du suivi</summary><label class="switch-row" for="autoSwitch"><span>Ouvrir le globe automatiquement<small>Quand le radar identifie l’avion.</small></span><input id="autoSwitch" type="checkbox" checked role="switch"></label><label for="callsign">Indicatif radio <span class="secondary">(facultatif)</span></label><input id="callsign" maxlength="8" placeholder="AFR174" autocapitalize="characters" autocomplete="off" spellcheck="false"></details>
+        <button id="save" class="primary" type="submit">Envoyer au radar</button>
+        <p id="feedback" class="feedback" role="status" aria-live="polite"></p>
+      </fieldset>
+    </form>
+    <section class="footnote"><h2>Enregistré ici, reçu là-bas.</h2><p>Le radar consulte les réglages chaque minute. Leur transmission peut prendre quelques minutes. S’il est débranché, il les récupérera à son retour.</p><p>Le statut « Appliqué » confirme la réception par le module, pas la disponibilité des positions du vol.</p></section>
+    <div class="access-options"><label><input id="remember" type="checkbox"> Rester connecté sur ce téléphone</label><button id="copy" class="text-button" type="button">Copier mon lien privé</button></div>
+  </section>
+  <p id="globalError" class="feedback error" role="alert"></p>
+  <footer>Ton lien est personnel. Partage-le uniquement avec les personnes qui peuvent modifier ce radar.</footer>
+</main>
+</body>
+</html>

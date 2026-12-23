@@ -312,7 +312,25 @@ int main(int argc, char** argv) {
       const auto first=hostScreen;
       assert(first!=overview);
       if (!rotation) save("weather-taf.ppm");
-      display_state.weatherPage=1; drawFrame(); assert(hostScreen!=first);
+      display_state.weatherScrollOffset=37; drawFrame(); assert(hostScreen!=first);
+      const auto scrolled=hostScreen;
+      const uint32_t scrollTransfers=full_flushes;
+      drawFrame(); assert(hostScreen==scrolled && full_flushes==scrollTransfers);
+      // Scrolling changes only report contents and the scrollbar at every rotation.
+      for (int y=0;y<480;++y) for (int x=0;x<480;++x) {
+        if (y>=128 && y<388) continue;
+        int px=x, py=y;
+        if (rotation==1) { px=479-y; py=x; }
+        if (rotation==2) { px=479-x; py=479-y; }
+        if (rotation==3) { px=y; py=479-x; }
+        assert(hostScreen[py*480+px]==first[py*480+px]);
+      }
+      if (!rotation) save("weather-taf-scrolled.ppm");
+      display_state.weatherScrollOffset=65535; drawFrame();
+      const auto end=hostScreen;
+      display_state.weatherScrollOffset=micro_radar::weather::reportMaxScroll(data.rawTaf);
+      drawFrame(); assert(hostScreen==end);
+      display_state.weatherScrollOffset=0; drawFrame(); assert(hostScreen==first);
       display_state.weatherView=display_state.weatherPage=0; drawFrame();
       assert(hostScreen==overview);
       display_state.setupOpen=true; drawFrame();
