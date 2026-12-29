@@ -82,8 +82,14 @@ int fetchJson(const String& url,JsonDocument& doc,uint32_t& retryAfter,const Str
       network::CooperativeJsonReader reader(reinterpret_cast<const char*>(body.bytes),body.length,[](){vTaskDelay(1);});
       if (arrivalDetails) {
         JsonDocument filter;
-        for(const char* key:{"id","flight","flightIata","flightIcao","phase","phaseAt","phaseSource","arrivalTimeActual"})filter[key]=true;
+        for(const char* key:{"id","flight","flightIata","flightIcao","phase","phaseAt","phaseSource","departureTimeScheduled","departureTimeActual","arrivalTimeScheduled","arrivalTimeEstimated","arrivalTimeActual"})filter[key]=true;
         filter["airframe"]["icao"]=true;
+        if (deserializeJson(doc,reader,DeserializationOption::Filter(filter))) result=-2;
+      } else if (url.startsWith("https://api.adsb.lol/") || url.startsWith("https://opendata.adsb.fi/")) {
+        JsonDocument filter;
+        filter["now"]=true;
+        for (const char* key: {"flight","hex","lat","lon","seen_pos","alt_baro","gs","track","baro_rate"})
+          filter["ac"][0][key]=true;
         if (deserializeJson(doc,reader,DeserializationOption::Filter(filter))) result=-2;
       } else if (requestBody.length()) {
         // Public messages include station/user metadata that the tracker never
@@ -92,7 +98,7 @@ int fetchJson(const String& url,JsonDocument& doc,uint32_t& retryAfter,const Str
         auto row=filter["messages"][0];
         for (const char* key: {"timestamp","latitude","longitude","altitude","sourceType","flightNumber"}) row[key]=true;
         for (const char* key: {"icao"}) row["airframe"][key]=true;
-        for (const char* key: {"id","flight","flightIata","flightIcao","arrivalTimeActual","phase","phaseAt","phaseSource"}) row["flight"][key]=true;
+        for (const char* key: {"id","flight","flightIata","flightIcao","departureTimeScheduled","departureTimeActual","arrivalTimeScheduled","arrivalTimeEstimated","arrivalTimeActual","phase","phaseAt","phaseSource"}) row["flight"][key]=true;
         if (deserializeJson(doc,reader,DeserializationOption::Filter(filter))) result=-2;
       } else if (deserializeJson(doc,reader)) result=-2;
     }
@@ -165,7 +171,8 @@ bool FlightService::due(uint32_t now) {
   }
   return validFlightConfig(cfg) && !work_.stoppedOnGround && phase!=flight::Phase::Disabled && phase!=flight::Phase::Scheduled &&
     phase!=flight::Phase::ClockWaiting && phase!=flight::Phase::Expired &&
-    (!routeAttempted_ || (budgetStoreReady_ && airframes_.due(epoch)));
+    (!routeAttempted_ || (budgetStoreReady_ && airframes_.due(epoch)) ||
+     (fallbackDue(epoch) && flight::needsFallback(work_,now,epoch)));
 }
 void FlightService::snapshot(flight::Snapshot* output) const {
   if (!output) return;
@@ -182,8 +189,13 @@ void FlightService::refresh() {
   uint32_t retryAfter=0;
   const uint32_t epoch=static_cast<uint32_t>(time(nullptr));
   const bool routeRequest=!routeAttempted_;
+  const bool fallbackOnly=!routeRequest && (!budgetStoreReady_ || !airframes_.due(epoch));
   const bool arrivalRequest=!routeRequest && work_.hasPosition && work_.airframesFlightId && epoch>=arrivalCheckAt_;
   String url,body;
+  if (fallbackOnly) {
+    refreshFallback();
+    return;
+  }
   if (routeRequest) {
     routeAttempted_=true; // Reference airports are optional, including on error.
     url="https://api.adsbdb.com/v0/callsign/"+String(requested.callsign[0] ? requested.callsign : requested.number);
@@ -267,6 +279,36 @@ void FlightService::refresh() {
     }
   }
   saveSession();
+  if (!arrivalRequest && fallbackDue(time(nullptr)) && flight::needsFallback(work_,millis(),time(nullptr))) {
+    refreshFallback();
+    return;
+  }
+  publish(work_);
+}
+void FlightService::refreshFallback() {
+  const auto target=work_.target;
+  // Independent provider cooldowns. Only send the resolved public callsign.
+  for (const bool secondary : {false,true}) {
+    uint32_t& deadline=secondary ? adsbFiNextAt_ : fallbackNextAt_;
+    if (time(nullptr)<deadline) continue;
+    JsonDocument doc;
+    uint32_t retry=0;
+    const char* base=secondary ? "https://opendata.adsb.fi/api/v2/callsign/" : "https://api.adsb.lol/v2/callsign/";
+    const int code=fetchJson(String(base)+work_.callsign,doc,retry);
+    const uint32_t epoch=time(nullptr);
+    deadline=epoch+std::max<uint32_t>(retry,code==200 ? 30 : 120);
+    if (!flight::sameFlight(target,flightTarget(config_->get()))) return;
+    if (secondary) {
+      work_.adsbFiHttpStatus=code;
+      work_.adsbFiCheckedAt=epoch;
+    } else {
+      work_.fallbackHttpStatus=code;
+      work_.fallbackCheckedAt=epoch;
+    }
+    const auto source=secondary ? flight::Source::AdsbFi : flight::Source::AdsbLol;
+    if (code==200 && flight::decodeFallback(doc.as<JsonVariantConst>(),work_,millis(),epoch,source)) break;
+  }
+  nextLookup_=time(nullptr)+30;
   publish(work_);
 }
 }

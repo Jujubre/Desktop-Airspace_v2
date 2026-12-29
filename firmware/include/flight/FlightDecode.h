@@ -79,6 +79,50 @@ inline bool decodePositions(JsonVariantConst root,Snapshot& data,uint32_t now,ui
   snprintf(data.message,sizeof(data.message),"%s",p.ageSec==UINT32_MAX ? "Position timestamp unavailable" : "Data: adsb.fi");
   return true;
 }
+// An unbound callsign can be reused daily. After midnight require an airborne
+// report consistent with departure before midnight on the reference route.
+inline bool overnightWindow(const Snapshot& data,uint32_t epoch){
+  const uint32_t start=dateEpoch(data.target.date);
+  return start && epoch>=start+86400 && epoch<start+86400+18*3600 && data.hasRoute;
+}
+inline bool crossedMidnight(const Snapshot& data,double lat,double lon,uint32_t stamp,double speedKt=0,double trackDeg=-1){
+  if(!overnightWindow(data,stamp))return false;
+  const double flown=cityDistanceKm(data.originLat,data.originLon,lat,lon);
+  const double left=cityDistanceKm(lat,lon,data.destinationLat,data.destinationLon);
+  const double route=cityDistanceKm(data.originLat,data.originLon,data.destinationLat,data.destinationLon);
+  const unsigned elapsed=stamp-dateEpoch(data.target.date)-86400;
+  if (left>=route || flown+left>=route*1.25+150) return false;
+  if (flown>elapsed*(750.0*1.852/3600)+50) return true;
+  // Estimate departure only in cruise, allowing for wind and speed changes.
+  if (speedKt<300 || speedKt>650 || trackDeg<0) return false;
+  const double bearing=cityBearing(lat,lon,data.destinationLat,data.destinationLon);
+  return fabs(remainder(trackDeg-bearing,360.0))<45 && flown>(elapsed+1200)*(speedKt*1.852/3600)+50;
+}
+inline bool needsFallback(const Snapshot& data,uint32_t now,uint32_t epoch) {
+  if (!identifierValid(data.callsign) || data.ambiguous || data.arrivedAt || data.stoppedOnGround) return false;
+  const uint32_t start=dateEpoch(data.target.date);
+  if (!start || epoch<start || (epoch>=start+86400 && !data.hex[0] && !overnightWindow(data,epoch))) return false;
+  return data.source==Source::AdsbLol || data.source==Source::AdsbFi || positionAge(data,now)>90;
+}
+inline bool decodeFallback(JsonVariantConst root,Snapshot& data,uint32_t now,uint32_t epoch,Source source) {
+  if (!needsFallback(data,now,epoch) || !number(root["now"])) return false;
+  double stamp=root["now"].as<double>();
+  if (stamp>1e11) stamp/=1000;
+  if (stamp>epoch+30 || stamp<epoch-90) return false;
+  Snapshot candidate=data;
+  if (!decodePositions(root,candidate,now,epoch) || candidate.ambiguous || candidate.noPositionReported ||
+      candidate.receivedMs!=now || candidate.position.ageSec>90 || candidate.source!=Source::AdsbFi) return false;
+  if (!data.hex[0] && epoch>=dateEpoch(data.target.date)+86400) {
+    const auto& p=candidate.position;
+    if (!p.hasAltitude || p.altitudeFt<2000 || p.onGround ||
+        !crossedMidnight(data,p.latitude,p.longitude,epoch-p.ageSec,
+                         p.hasSpeed?p.speedKt:0,p.hasTrack?p.trackDeg:-1))return false;
+  }
+  data=candidate;
+  data.source=source;
+  snprintf(data.message,sizeof(data.message),"%s",source==Source::AdsbLol?"Data: ADSB.lol":"Data: adsb.fi");
+  return true;
+}
 inline bool decodeRoute(JsonVariantConst root,Snapshot& data) {
   JsonObjectConst route=root["response"]["flightroute"].as<JsonObjectConst>();
   if (route.isNull()) return false;
@@ -97,6 +141,18 @@ inline bool decodeRoute(JsonVariantConst root,Snapshot& data) {
     coordinate(origin["longitude"],180) && coordinate(destination["latitude"],90) && coordinate(destination["longitude"],180);
   if (data.hasRoute) {
     snprintf(data.origin,sizeof(data.origin),"%s",from); snprintf(data.destination,sizeof(data.destination),"%s",to);
+    auto label=[](char* out,size_t capacity,const char* value) {
+      size_t n=strlen(value);
+      if(n>=capacity){
+        n=capacity-1;
+        while(n && (uint8_t(value[n])&0xc0)==0x80)--n;
+      }
+      memcpy(out,value,n);out[n]=0;
+    };
+    label(data.originCity,sizeof(data.originCity),origin["municipality"] | "");
+    label(data.destinationCity,sizeof(data.destinationCity),destination["municipality"] | "");
+    label(data.originCountry,sizeof(data.originCountry),origin["country_name"] | "");
+    label(data.destinationCountry,sizeof(data.destinationCountry),destination["country_name"] | "");
     data.originLat=origin["latitude"].as<double>(); data.originLon=origin["longitude"].as<double>();
     data.destinationLat=destination["latitude"].as<double>(); data.destinationLon=destination["longitude"].as<double>();
   }

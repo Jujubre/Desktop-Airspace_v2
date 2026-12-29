@@ -1,4 +1,5 @@
 #include "flight/FlightDecode.h"
+#include "flight/AirportTimes.h"
 #include "flight/FlightGeometry.h"
 #include "flight/AirframesDecode.h"
 #include "flight/FlightSession.h"
@@ -39,8 +40,13 @@ int main(int argc,char** argv) {
     const uint32_t epoch=dateEpoch(data.target.date)+10800;
     JsonDocument report;
     report["id"]=123;report["flight"]="AC870";report["airframe"]["icao"]="abcdef";
+    report["departureTimeActual"]="2026-12-17T01:00:00Z";
+    report["departureTimeScheduled"]="2026-12-17T00:55:00Z";
+    report["arrivalTimeScheduled"]="2026-12-17T04:00:00Z";
     report["status"]="radio-silence";report["arrivalTimeEstimated"]="2026-12-17T02:30:00Z";
     assert(!applyFlightArrival(report.as<JsonVariantConst>(),data,epoch));
+    assert(data.departedAt==dateEpoch(data.target.date)+3600 && data.departurePlan==data.departedAt-300);
+    assert(data.arrivalEstimate==dateEpoch(data.target.date)+9000 && data.arrivalPlan==dateEpoch(data.target.date)+14400);
     report["phase"]="landed";report["phaseSource"]="position";report["phaseAt"]="2026-12-17T02:30:00Z";
     assert(!applyFlightArrival(report.as<JsonVariantConst>(),data,epoch));
     report["phaseSource"]="oooi";
@@ -84,6 +90,15 @@ int main(int argc,char** argv) {
     std::ifstream file(argv[2],std::ios::binary);
     std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(file)),std::istreambuf_iterator<char>());
     Atlas atlas;assert(atlas.open(bytes.data(),bytes.size()) && atlas.ready());
+    assert(atlas.detailed && atlas.shores<atlas.borders && atlas.borders<atlas.towns && atlas.townCount>1000);
+    assert(!atlasSize(kAtlasMaxBytes+1));
+    auto legacy=bytes;
+    legacy.resize(kAtlasBytes);
+    legacy[7]='1';legacy[9]=4;legacy[11]=2;
+    const uint32_t checksum=atlasCrc(legacy.data()+16,legacy.size()-16);
+    memcpy(legacy.data()+12,&checksum,4);
+    Atlas oldAtlas;
+    assert(oldAtlas.open(legacy.data(),legacy.size()) && !oldAtlas.detailed && !oldAtlas.towns);
     const auto east=atlas.sample(25,180),west=atlas.sample(25,-180);
     assert(fabs(east.red-west.red)<.001 && fabs(east.green-west.green)<.001 && fabs(east.blue-west.blue)<.001);
     for(float lat:{-90.f,0.f,90.f}) { const auto c=atlas.sample(lat,0);assert(isfinite(c.red)&&isfinite(c.green)&&isfinite(c.blue)); }
@@ -209,6 +224,12 @@ int main(int argc,char** argv) {
     auto unknown=Snapshot{};configure(unknown,requested);
     assert(decodeAirframes(doc.as<JsonVariantConst>(),unknown,1000,epoch));
     assert(!unknown.hex[0] && !unknown.hasPosition);
+    auto dated=doc;
+    for(auto report:dated["messages"].as<JsonArray>())report["flight"]["departureTimeActual"]="2026-12-17T23:40:00Z";
+    assert(decodeAirframes(dated.as<JsonVariantConst>(),unknown,1000,epoch) && unknown.hasPosition);
+    auto tomorrow=Snapshot{};configure(tomorrow,requested);
+    for(auto report:dated["messages"].as<JsonArray>())report["flight"]["departureTimeActual"]="2026-12-18T00:05:00Z";
+    assert(decodeAirframes(dated.as<JsonVariantConst>(),tomorrow,1000,epoch) && !tomorrow.hasPosition);
     assert(decodeAirframes(doc.as<JsonVariantConst>(),data,2000,epoch));
     assert(data.hasPosition && data.lastReportEpoch==epoch-900 && data.airframesFlightId==5561463207ULL);
     assert(phase(data,epoch,2000)!=Phase::Expired);
@@ -306,6 +327,45 @@ int main(int argc,char** argv) {
     p.hasAltitude=false;acceptPosition(data,p,"abcdef",121000);
     assert(!data.position.hasAltitude && data.hasLastAltitude && lastAltitudeAge(data,121000)==120);
     auto t=data.target;strcpy(t.number,"AC871");configure(data,t);assert(!data.hasLastAltitude);
+  } else if (scenario=="adsb_lol") {
+    Snapshot data=followed();
+    const uint32_t epoch=dateEpoch(data.target.date)+4000;
+    JsonDocument doc;
+    doc["now"]=uint64_t(epoch)*1000;
+    auto row=doc["ac"].to<JsonArray>().add<JsonObject>();
+    row["flight"]="ACA870 ";row["hex"]="abcdef";row["lat"]=45;row["lon"]=-73;row["seen_pos"]=1;row["alt_baro"]=30000;
+    assert(decodeFallback(doc.as<JsonVariantConst>(),data,1000,epoch,Source::AdsbLol));
+    assert(data.source==Source::AdsbLol && data.hasPosition && data.position.altitudeFt==30000);
+    row["seen_pos"]=0;
+    assert(decodeFallback(doc.as<JsonVariantConst>(),data,1900,epoch,Source::AdsbFi));
+    assert(data.source==Source::AdsbFi && needsFallback(data,1900,epoch));
+    row["hex"]="aabbcc";
+    assert(!decodeFallback(doc.as<JsonVariantConst>(),data,2000,epoch+1,Source::AdsbFi));
+    assert(!decodeFallback(doc.as<JsonVariantConst>(),data,2000,epoch+1,Source::AdsbLol));
+    row["hex"]="abcdef";
+    assert(!decodeFallback(doc.as<JsonVariantConst>(),data,100000,epoch+99,Source::AdsbLol));
+    data.source=Source::Airframes;
+    assert(!needsFallback(data,2000,epoch+1));
+    assert(needsFallback(data,100000,epoch+99));
+    assert(!needsFallback(followed(),2000,epoch+86400));
+    Snapshot overnight=followed();
+    overnight.hasRoute=true;
+    overnight.originLat=45.47;overnight.originLon=-73.74;
+    overnight.destinationLat=-33.39;overnight.destinationLon=-70.79;
+    const uint32_t next=dateEpoch(overnight.target.date)+86400+4*3600;
+    doc["now"]=uint64_t(next)*1000;
+    row["lat"]=45.47;row["lon"]=-73.74;
+    assert(!decodeFallback(doc.as<JsonVariantConst>(),overnight,1000,next,Source::AdsbFi));
+    row["lat"]=11;row["lon"]=-71;
+    assert(!decodeFallback(doc.as<JsonVariantConst>(),overnight,1000,next,Source::AdsbFi));
+    row["gs"]=430;row["track"]=0;
+    assert(!decodeFallback(doc.as<JsonVariantConst>(),overnight,1000,next,Source::AdsbFi));
+    row["track"]=180;
+    assert(decodeFallback(doc.as<JsonVariantConst>(),overnight,1000,next,Source::AdsbFi));
+    overnight.hex[0]=0;
+    row["lat"]=-12;
+    assert(decodeFallback(doc.as<JsonVariantConst>(),overnight,1000,next,Source::AdsbFi));
+    assert(!needsFallback(followed(),1000,next+86400));
   } else if (scenario=="airframes_schedule") {
     AirframesSchedule schedule; const uint32_t epoch=dateEpoch("2026-12-17");
     assert(schedule.due(epoch)); schedule.consume(epoch);
@@ -415,6 +475,20 @@ int main(int argc,char** argv) {
     JsonDocument doc; assert(!deserializeJson(doc,buffer.str()));
     auto data=followed(); assert(decodeRoute(doc.as<JsonVariantConst>(),data));
     assert(!strcmp(data.callsign,"ACA870") && data.hasRoute && !strcmp(data.origin,"YUL") && !strcmp(data.destination,"CDG"));
+    assert(!strcmp(data.originCity,"Montréal") && !strcmp(data.destinationCountry,"France"));
+    uint32_t local=0;
+    const uint32_t day=dateEpoch("2026-12-29");
+    assert(airportClock("YUL",day+3600,local) && local==day-14400);
+    assert(!coherentArrival(day,day+12*86400) && !coherentArrival(day,day-1));
+    assert(coherentArrival(day,day+7*3600));
+    const uint32_t base=local;
+    assert(airportClock("SCL",day+9*3600,local) && local==day+6*3600);
+    char clock[24];
+    airportTimeText(clock,sizeof(clock),local,base);
+    assert(!strcmp(clock,"06:00 +1"));
+    assert(airportClock("YUL",dateEpoch("2026-07-01")+14400,local) && local==dateEpoch("2026-07-01"));
+    assert(airportClock("SCL",dateEpoch("2026-07-01")+14400,local) && local==dateEpoch("2026-07-01"));
+    assert(!airportClock("???",day,local) && !airportClock("YUL",0,local));
     strcpy(data.target.callsign,"ACA999"); assert(!decodeRoute(doc.as<JsonVariantConst>(),data));
   } else if (scenario=="geometry") {
     assert(angleDifference(1,359)==2 && angleDifference(359,1)==-2);

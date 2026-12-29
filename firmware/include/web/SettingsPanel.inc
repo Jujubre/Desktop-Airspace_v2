@@ -1,8 +1,40 @@
 R"HTML(
 <!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>Desktop Airspace · Configuration</title><style>
-:root{font-family:system-ui,-apple-system,Segoe UI,sans-serif;color:#dce8e5;background:#0b1318;color-scheme:dark;line-height:1.5}*{box-sizing:border-box}body{margin:0}main{max-width:1060px;margin:auto;padding:24px 20px 100px}header{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:24px}.brand{font-size:20px;font-weight:800;letter-spacing:-.5px;color:#f5faf8}.tag{font-size:12px;border:1px solid #36534c;padding:5px 10px;border-radius:30px;color:#a5c2b7}h1{font-size:30px;line-height:1.2;letter-spacing:-.8px;margin:8px 0 12px;color:#f4faf7}h2{font-size:19px;line-height:1.35;margin:0 0 12px;color:#f4faf7}p{margin:6px 0;color:#a7bbb5}a{color:#73dfba;text-underline-offset:3px}:focus-visible{outline:3px solid #8ff7d3;outline-offset:3px}.eyebrow{font-size:11px;font-weight:800;letter-spacing:1.6px;color:#78bba4;margin-bottom:8px}.tabs{display:grid;grid-template-columns:repeat(7,1fr);gap:5px;padding:7px;background:#111f25;border:1px solid #284038;border-radius:14px;margin:0 0 30px}.tab{background:transparent;color:#b0c5be;border-radius:9px;margin:0;padding:10px 6px;font-size:13px;min-height:48px}.tab.active{background:#244f41;color:#caffea}.page{display:none}.page.active{display:block}.page-heading{margin:28px 0}.page>section,.overview-grid>section{background:#121f25;border:1px solid #2b403b;border-radius:16px;padding:24px;margin:16px 0}.overview-grid{display:grid;grid-template-columns:1fr 1fr;gap:16px}.overview-grid>section{margin:0}.stack{display:grid;gap:14px}.row{display:grid;gap:7px}.toggle{display:flex;justify-content:flex-start;align-items:center;gap:12px;min-height:44px;font-weight:500}label{display:flex;justify-content:space-between;gap:10px;font-size:14px;font-weight:650;color:#d3e2dc}input,select{width:100%;min-height:46px;border:1px solid #40594f;border-radius:9px;background:#0c171c;color:#f1f8f4;padding:10px 12px;font:inherit}input[type=checkbox]{width:21px;min-height:21px;flex-shrink:0;accent-color:#63d7ad}input[type=range]{accent-color:#63d7ad}input[type=color]{height:46px;padding:4px}button{font:inherit;font-size:14px;min-height:46px;border:1px solid transparent;border-radius:9px;background:#a2ebc8;color:#103326;font-weight:750;padding:11px 18px;cursor:pointer;width:fit-content;max-width:100%}button.secondary{background:#20382f;color:#d1efdf;border-color:#3c594b}button.danger{background:#713b38;color:#fff}button:disabled{opacity:.45;cursor:not-allowed}output{color:#a2ebc8;font-variant-numeric:tabular-nums}fieldset{border:0;margin:0;padding:0;min-width:0}fieldset:disabled{opacity:.45}details{border-top:1px solid #2b4238;padding-top:14px}summary{cursor:pointer;color:#c9e5d8;font-weight:650;min-height:36px}details .stack{margin-top:14px}.hint{font-size:13px;color:#9cb4a9;line-height:1.6}.notice{border:1px solid #365748;background:#18372c;color:#c5e7d7;padding:12px 14px;border-radius:9px;font-size:14px}.statusline{font-size:14px;color:#b2edcc;min-height:22px}.feedback{position:fixed;bottom:0;left:0;right:0;margin:0;padding:12px max(20px,calc((100vw - 1020px)/2));background:#13271f;border-top:1px solid #395d49;z-index:5;min-height:46px;color:#caffde}.feedback:empty{display:none}.retry-actions{position:fixed;right:14px;bottom:68px;z-index:6;max-width:calc(100vw - 28px)}dl{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:0}dt{color:#a5bfb0}dd{margin:0;text-align:right;overflow-wrap:anywhere}ol{padding-left:24px;margin:0}li{margin:8px 0}footer{margin-top:32px}.wizard-progress{display:flex;flex-wrap:wrap;gap:8px;list-style:none;padding:0;margin:16px 0}.wizard-progress li{font-size:12px;padding:6px 10px;border:1px solid #334f40;border-radius:20px;margin:0;color:#8dac9b}.wizard-progress li.current{background:#284d3a;color:#d8ffe5;border-color:#72c293}.wizard-progress li.done{color:#b2e4c7}.wizard-footer{position:static;display:flex;align-items:center;flex-wrap:wrap;gap:10px;background:#15271f;border:1px solid #385343;border-radius:13px;padding:14px;margin-top:20px;z-index:3}.wizard-footer p{flex-basis:100%;font-size:13px}body.wizard .tabs,body.wizard .page-heading,body.wizard .page>section,body.wizard .overview-grid{display:none}body.wizard .page{display:contents}body.wizard .page>section.wizard-current{display:block}#wizardReview{display:none}body.wizard #wizardReview.wizard-current{display:block}[hidden]{display:none!important}@media(max-width:720px){main{padding:18px 14px 90px}.tabs{grid-template-columns:repeat(4,1fr);gap:4px;margin-bottom:22px}.tab{font-size:12px;padding:8px 3px}.page>section,.overview-grid>section{padding:19px 16px;border-radius:13px}.overview-grid{grid-template-columns:1fr;gap:12px}h1{font-size:27px}button{width:100%}.tabs button{width:auto}header{margin-bottom:18px}.wizard-footer button{flex:1;min-width:100px}.wizard-footer button.secondary{font-size:13px}dl{font-size:14px}.tag{font-size:11px}}
-</style></head><body><main><header><div class="brand">Desktop Airspace</div><span class="tag" id="connectionBadge">Connexion au radar…</span></header><nav class="tabs" aria-label="Rubriques de configuration"><button type="button" class="tab" data-page="home" onclick="showTab('home')" aria-current="false">Accueil</button><button type="button" class="tab" data-page="network" onclick="showTab('network')" aria-current="false">Connexion</button><button type="button" class="tab" data-page="radar" onclick="showTab('radar')" aria-current="false">Radar</button><button type="button" class="tab" data-page="maps" onclick="showTab('maps')" aria-current="false">Cartes</button><button type="button" class="tab" data-page="flight" onclick="showTab('flight')" aria-current="false">Suivi de vol</button><button type="button" class="tab" data-page="display" onclick="showTab('display')" aria-current="false">Affichage</button><button type="button" class="tab" data-page="device" onclick="showTab('device')" aria-current="false">Appareil</button></nav><div id="wizardPanel" hidden><p class="eyebrow">PREMIERS PAS</p><h1 id="wizardTitle">Configurons votre radar</h1><p id="wizardDescription"></p><ol id="wizardProgress" class="wizard-progress" aria-label="Progression"></ol><button type="button" class="secondary" onclick="exitWizard()">Reprendre plus tard</button></div><form id="cfgForm" onsubmit="event.preventDefault()"><div id="home" class="page"><div class="page-heading"><p class="eyebrow">CONFIGURATION</p><h1>Bienvenue à bord</h1><p>Un espace pour chaque fonction. Vos réglages enregistrés sont conservés.</p></div><section id="welcomeSettings"><h2>Votre radar, à votre rythme</h2><div class="stack"><p>Commencez par la connexion et le lieu, puis activez les fonctions qui vous intéressent. Vous pourrez toujours revenir sur vos choix.</p><button type="button" onclick="startWizard()">Ouvrir l’assistant de configuration</button><p id="setupSummary" class="hint"></p></div></section><div class="overview-grid"><section><p class="eyebrow">CONNEXION</p><h2 id="overviewWifi">Chargement…</h2><p id="overviewLocation">Vérification du lieu…</p><button type="button" class="secondary" onclick="showTab('network')">Connexion et lieu</button></section><section><p class="eyebrow">CARTE DU RADAR</p><h2 id="overviewMap">Chargement…</h2><p>Un fond de carte pour les avions autour de vous.</p><button type="button" class="secondary" onclick="showTab('maps')">Configurer la carte</button></section><section><p class="eyebrow">SUIVI DE VOL</p><h2 id="overviewFlight">Chargement…</h2><p id="overviewFlightDetail">Une clé Airframes, puis le vol à suivre.</p><button type="button" class="secondary" onclick="showTab('flight')">Configurer le suivi</button></section><section><p class="eyebrow">AFFICHAGE</p><h2 id="overviewDisplay">Chargement…</h2><p>Luminosité, texte, couleurs et symboles.</p><button type="button" class="secondary" onclick="showTab('display')">Personnaliser l’écran</button></section></div><section id="wizardReview"><h2>Votre configuration est prête</h2><div class="stack"><p id="wizardSummary"></p><p>Les étapes facultatives restent accessibles depuis les rubriques Cartes et Suivi de vol.</p></div></section></div><div id="network" class="page"><div class="page-heading"><p class="eyebrow">CONFIGURATION</p><h1>Connexion et lieu</h1><p>Les deux bases pour un radar bien configuré.</p></div><section id="wifiSettings"><h2>Connecter le radar au Wi-Fi</h2><div class="stack"><p>Choisissez votre réseau <strong>2,4 GHz</strong>. Votre téléphone et le radar doivent utiliser le même réseau pour ouvrir cette page.</p><p id="wifiSetupStatus" class="notice">Vérification de la connexion…</p><div class="row"><label for="ssidSelect">Réseaux disponibles</label><select id="ssidSelect" data-nosave="1" onchange="selectWifiNetwork()"><option value="">Lancez une recherche pour choisir</option></select></div><button type="button" class="secondary" onclick="scanWifi()">Rechercher les réseaux</button><div class="row"><label for="ssid">Nom du réseau Wi-Fi</label><input id="ssid" name="ssid" autocomplete="off" placeholder="Choisissez un réseau ou saisissez son nom"></div>
-<div class="row"><label for="password">Mot de passe du Wi-Fi</label><input id="password" name="password" type="password" placeholder="Laissez vide pour conserver le mot de passe"></div><label class="toggle"><input id="wifiOpenNetwork" type="checkbox" data-nosave="1"> Ce réseau n’a pas de mot de passe</label><button type="button" onclick="saveWifi()">Enregistrer et connecter</button><p class="hint">Sur le réseau déjà enregistré, laissez le mot de passe vide pour le conserver. Après connexion, le point d’accès se ferme : reconnectez le téléphone à votre Wi-Fi et utilisez l’adresse affichée sur le radar pour reprendre l’assistant.</p></div></section><section id="locationSettings"><h2>Placer le radar sur la carte</h2><div class="stack"><p>Le radar recherche les avions autour de ce point. Choisissez l’emplacement où il sera installé.</p><label for="locationLabel">Nom du lieu (facultatif)</label><input id="locationLabel" name="name" data-nosave="1" placeholder="Maison, bureau…"><button type="button" class="secondary" onclick="usePhoneLocation()">Utiliser la position du téléphone</button><p id="locationHelp" class="hint">La position peut être bloquée sur une page locale HTTP. Dans ce cas, utilisez les coordonnées de votre application de cartes.</p><div class="row"><label for="lat">Latitude</label><input id="lat" name="lat" type="text" inputmode="text" pattern="^-?[0-9]+(\.[0-9]+)?$" placeholder="-90 to 90" required></div>
+:root{font-family:system-ui,-apple-system,Segoe UI,sans-serif;color:#dce8e5;background:#0b1318;color-scheme:dark;line-height:1.5}*{box-sizing:border-box}body{margin:0}main{max-width:1060px;margin:auto;padding:24px 20px 100px}header{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:24px}.brand{font-size:20px;font-weight:800;letter-spacing:-.5px;color:#f5faf8}.tag{font-size:12px;border:1px solid #36534c;padding:5px 10px;border-radius:30px;color:#a5c2b7}h1{font-size:30px;line-height:1.2;letter-spacing:-.8px;margin:8px 0 12px;color:#f4faf7}h2{font-size:19px;line-height:1.35;margin:0 0 12px;color:#f4faf7}p{margin:6px 0;color:#a7bbb5}a{color:#73dfba;text-underline-offset:3px}:focus-visible{outline:3px solid #8ff7d3;outline-offset:3px}.eyebrow{font-size:11px;font-weight:800;letter-spacing:1.6px;color:#78bba4;margin-bottom:8px}.tabs{display:grid;grid-template-columns:repeat(7,1fr);gap:5px;padding:7px;background:#111f25;border:1px solid #284038;border-radius:14px;margin:0 0 30px}.tab{background:transparent;color:#b0c5be;border-radius:9px;margin:0;padding:10px 6px;font-size:13px;min-height:48px}.tab.active{background:#244f41;color:#caffea}.page{display:none}.page.active{display:block}.page-heading{margin:28px 0}.page>section,.overview-grid>section{background:#121f25;border:1px solid #2b403b;border-radius:16px;padding:24px;margin:16px 0}.overview-grid{display:grid;grid-template-columns:1fr 1fr;gap:16px}.overview-grid>section{margin:0}.stack{display:grid;gap:14px}.row{display:grid;gap:7px}.toggle{display:flex;justify-content:flex-start;align-items:center;gap:12px;min-height:44px;font-weight:500}label{display:flex;justify-content:space-between;gap:10px;font-size:14px;font-weight:650;color:#d3e2dc}input,select{width:100%;min-height:46px;border:1px solid #40594f;border-radius:9px;background:#0c171c;color:#f1f8f4;padding:10px 12px;font:inherit}input[type=checkbox]{width:21px;min-height:21px;flex-shrink:0;accent-color:#63d7ad}input[type=range]{accent-color:#63d7ad}input[type=color]{height:46px;padding:4px}button{font:inherit;font-size:14px;min-height:46px;border:1px solid transparent;border-radius:9px;background:#a2ebc8;color:#103326;font-weight:750;padding:11px 18px;cursor:pointer;width:fit-content;max-width:100%}button.secondary{background:#20382f;color:#d1efdf;border-color:#3c594b}button.danger{background:#713b38;color:#fff}button:disabled{opacity:.45;cursor:not-allowed}output{color:#a2ebc8;font-variant-numeric:tabular-nums}fieldset{border:0;margin:0;padding:0;min-width:0}fieldset:disabled{opacity:.45}details{border-top:1px solid #2b4238;padding-top:14px}summary{cursor:pointer;color:#c9e5d8;font-weight:650;min-height:36px}details .stack{margin-top:14px}.hint{font-size:13px;color:#9cb4a9;line-height:1.6}.notice{border:1px solid #365748;background:#18372c;color:#c5e7d7;padding:12px 14px;border-radius:9px;font-size:14px}.statusline{font-size:14px;color:#b2edcc;min-height:22px}.feedback{position:fixed;bottom:0;left:0;right:0;margin:0;padding:12px max(20px,calc((100vw - 1020px)/2));background:#13271f;border-top:1px solid #395d49;z-index:5;min-height:46px;color:#caffde}.feedback:empty{display:none}.retry-actions{position:fixed;right:14px;bottom:68px;z-index:6;max-width:calc(100vw - 28px)}dl{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:0}dt{color:#a5bfb0}dd{margin:0;text-align:right;overflow-wrap:anywhere}ol{padding-left:24px;margin:0}li{margin:8px 0}footer{margin-top:32px}body.wizard main{max-width:640px}
+#wizardTitle:focus,#wifiHandoff:focus{outline:none}
+body.wizard #wifiSettings .row.manual-ssid{display:none}
+body.wizard #wifiSettings .stack{gap:16px}
+body.wizard #wifiSettings button.secondary{justify-self:start;background:none;border:0;min-height:36px;width:auto;padding:0;color:#a2ebc8}
+body.wizard .tabs,body.wizard .page-heading,body.wizard .page>section,body.wizard .overview-grid,body.wizard .wizard-current>h2,body.wizard #connectionBadge,body.wizard footer,body.wizard #wifiSettings .stack>p,body.wizard #locationSettings .stack>p:first-child,body.wizard #locationStatus{display:none}
+body.wizard .page{display:contents}
+body.wizard .page>section.wizard-current{display:block;background:none;border:0;margin:22px 0 0;padding:0}
+#wizardReview{display:none}
+body.wizard #wizardReview.wizard-current{display:block}
+.wizard-footer{display:flex;align-items:center;flex-wrap:wrap;gap:10px;margin-top:18px}
+.wizard-footer p{flex-basis:100%;font-size:14px}
+#wizardPause{display:block;margin:12px auto;background:none;color:#acc6bb;font-weight:500}
+#wifiHandoff:not([hidden])~*{display:none}
+#wifiHandoff{margin-top:10vh;overflow-wrap:anywhere}
+#wifiHandoff .notice{margin:22px 0;font-size:17px}
+#wifiHandoff button,#radarLink{width:100%;margin-top:14px}
+#wifiHandoff strong,#homeAddress{color:#a2ebc8}#homeAddress{display:block;padding:12px 0;font-weight:700;user-select:text;-webkit-user-select:text}
+#radarLink{display:block;padding:12px;text-align:center;background:#a2ebc8;color:#103326;border-radius:9px;font-weight:700}
+[hidden]{display:none!important}@media(max-width:720px){main{padding:18px 14px 90px}.tabs{grid-template-columns:repeat(4,1fr);gap:4px;margin-bottom:22px}.tab{font-size:12px;padding:8px 3px}.page>section,.overview-grid>section{padding:19px 16px;border-radius:13px}.overview-grid{grid-template-columns:1fr;gap:12px}h1{font-size:27px}button{width:100%}.tabs button{width:auto}header{margin-bottom:18px}.wizard-footer button{flex:1;min-width:100px}.wizard-footer button.secondary{font-size:13px}dl{font-size:14px}.tag{font-size:11px}}
+</style></head><body><main><header><div class="brand">Desktop Airspace</div><span class="tag" id="connectionBadge">Connexion au radar…</span></header><nav class="tabs" aria-label="Rubriques de configuration"><button type="button" class="tab" data-page="home" onclick="showTab('home')" aria-current="false">Accueil</button><button type="button" class="tab" data-page="network" onclick="showTab('network')" aria-current="false">Connexion</button><button type="button" class="tab" data-page="radar" onclick="showTab('radar')" aria-current="false">Radar</button><button type="button" class="tab" data-page="maps" onclick="showTab('maps')" aria-current="false">Cartes</button><button type="button" class="tab" data-page="flight" onclick="showTab('flight')" aria-current="false">Suivi de vol</button><button type="button" class="tab" data-page="display" onclick="showTab('display')" aria-current="false">Affichage</button><button type="button" class="tab" data-page="device" onclick="showTab('device')" aria-current="false">Appareil</button></nav><div id="wifiHandoff" hidden tabindex="-1" aria-labelledby="handoffTitle">
+<p class="eyebrow">CONNEXION DU RADAR</p>
+<h1 id="handoffTitle">Le radar va changer de réseau</h1>
+<p>Wi-Fi de la maison · <strong id="homeNetwork"></strong></p>
+<div class="notice" role="status"><p id="handoffHint"></p>
+<a id="homeAddress" target="_blank" rel="noopener noreferrer" hidden></a><a id="radarLink" hidden>Continuer la configuration</a></div>
+<p id="qrHelp"></p>
+<button id="confirmWifi" type="button" onclick="saveWifi(true)">Enregistrer et connecter</button>
+<button type="button" class="secondary" onclick="returnToWifi()" id="editWifi">Modifier le réseau</button>
+</div>
+<div id="wizardPanel" hidden><h1 id="wizardTitle" tabindex="-1"></h1><p id="wizardDescription"></p></div><form id="cfgForm" onsubmit="event.preventDefault()"><div id="home" class="page"><div class="page-heading"><p class="eyebrow">CONFIGURATION</p><h1>Bienvenue à bord</h1><p>Un espace pour chaque fonction. Vos réglages enregistrés sont conservés.</p></div><section id="welcomeSettings"><h2>Votre radar, à votre rythme</h2><div class="stack"><p>Commencez par la connexion et le lieu, puis activez les fonctions qui vous intéressent. Vous pourrez toujours revenir sur vos choix.</p><button type="button" onclick="startWizard()">Ouvrir l’assistant de configuration</button><p id="setupSummary" class="hint"></p></div></section><div class="overview-grid"><section><p class="eyebrow">CONNEXION</p><h2 id="overviewWifi">Chargement…</h2><p id="overviewLocation">Vérification du lieu…</p><button type="button" class="secondary" onclick="showTab('network')">Connexion et lieu</button></section><section><p class="eyebrow">CARTE DU RADAR</p><h2 id="overviewMap">Chargement…</h2><p>Un fond de carte pour les avions autour de vous.</p><button type="button" class="secondary" onclick="showTab('maps')">Configurer la carte</button></section><section><p class="eyebrow">SUIVI DE VOL</p><h2 id="overviewFlight">Chargement…</h2><p id="overviewFlightDetail">Une clé Airframes, puis le vol à suivre.</p><button type="button" class="secondary" onclick="showTab('flight')">Configurer le suivi</button></section><section><p class="eyebrow">AFFICHAGE</p><h2 id="overviewDisplay">Chargement…</h2><p>Luminosité, texte, couleurs et symboles.</p><button type="button" class="secondary" onclick="showTab('display')">Personnaliser l’écran</button></section></div><section id="wizardReview"><h2>Votre configuration est prête</h2><div class="stack"><p id="wizardSummary"></p><p>Les étapes facultatives restent accessibles depuis les rubriques Cartes et Suivi de vol.</p></div></section></div><div id="network" class="page"><div class="page-heading"><p class="eyebrow">CONFIGURATION</p><h1>Connexion et lieu</h1><p>Les deux bases pour un radar bien configuré.</p></div><section id="wifiSettings"><h2>Connecter le radar au Wi-Fi</h2><div class="stack"><p>Choisissez votre réseau <strong>2,4 GHz</strong>. Votre téléphone et le radar doivent utiliser le même réseau pour ouvrir cette page.</p><p id="wifiSetupStatus" class="notice">Vérification de la connexion…</p><div class="row"><label for="ssidSelect">Réseaux disponibles</label><select id="ssidSelect" data-nosave="1" onchange="selectWifiNetwork()"><option value="">Lancez une recherche pour choisir</option></select></div><button type="button" class="secondary" onclick="scanWifi()">Rechercher les réseaux</button><div class="row"><label for="ssid">Nom du réseau Wi-Fi</label><input id="ssid" name="ssid" autocomplete="off" placeholder="Nom de votre Wi-Fi"></div>
+<div class="row"><label for="password">Mot de passe du Wi-Fi</label><input id="password" name="password" type="password" placeholder="Laissez vide pour conserver le mot de passe"></div><label class="toggle"><input id="wifiOpenNetwork" type="checkbox" data-nosave="1"> Ce réseau n’a pas de mot de passe</label><button type="button" id="wifiNext" onclick="saveWifi()">Enregistrer et connecter</button><p class="hint">Sur le réseau déjà enregistré, laissez le mot de passe vide pour le conserver. Après connexion, le point d’accès se ferme : reconnectez le téléphone à votre Wi-Fi et utilisez l’adresse affichée sur le radar pour reprendre l’assistant.</p></div></section><section id="locationSettings"><h2>Placer le radar sur la carte</h2><div class="stack"><p>Le radar recherche les avions autour de ce point. Choisissez l’emplacement où il sera installé.</p><label for="locationLabel">Nom du lieu (facultatif)</label><input id="locationLabel" name="name" data-nosave="1" placeholder="Maison, bureau…"><button type="button" class="secondary" onclick="usePhoneLocation()">Partager ma position</button>
+<p id="locationHelp" class="hint" role="status">Près du radar ? Une page sécurisée s’ouvrira pour demander votre position. Vous pourrez la vérifier avant de l’enregistrer.</p>
+<div id="locationPaste" hidden><label for="coordinates">Coordonnées copiées depuis la carte</label>
+<textarea id="coordinates" rows="2" style="width:100%;font:inherit" autocomplete="off" data-nosave="1" placeholder="48.8566, 2.3522" oninput="fillCoordinates()"></textarea></div><div class="row"><label for="lat">Latitude</label><input id="lat" name="lat" type="text" inputmode="text" pattern="^-?[0-9]+(\.[0-9]+)?$" placeholder="-90 to 90" required></div>
 <div class="row"><label for="lon">Longitude</label><input id="lon" name="lon" type="text" inputmode="text" pattern="^-?[0-9]+(\.[0-9]+)?$" placeholder="-180 to 180" required></div>
 <div class="row"><label for="timezone">Fuseau horaire</label><input id="timezone" name="timezone" value="Asia/Jerusalem"></div><button type="button" class="secondary" onclick="usePhoneTimezone()">Utiliser le fuseau du téléphone</button><p class="hint">Exemples : Europe/Paris, America/Toronto. Les coordonnées restent modifiables manuellement.</p><button type="button" onclick="applyLocation()">Enregistrer cet emplacement</button><p id="locationStatus" class="notice"></p></div></section></div><div id="radar" class="page"><div class="page-heading"><p class="eyebrow">CONFIGURATION</p><h1>Radar local</h1><p>Choisissez ce que vous souhaitez voir autour du radar.</p><p class="hint">Les changements de cette rubrique sont enregistrés automatiquement.</p></div><section id="radarSettings"><h2>Les avions autour de vous</h2><div class="stack"><div class="row"><label for="rangeNm">Portée (NM)</label><input id="rangeNm" name="rangeNm" type="number" min="5" max="320" step="5"></div>
 <div class="row"><label for="units">Unités</label><select id="units" name="units"><option value="nm">Nautiques</option><option value="metric">Métriques</option></select></div>
@@ -73,7 +105,7 @@ R"HTML(
       <dt>Attribution</dt><dd id="attribution">-</dd>
     </dl>
       <button onclick="downloadDiagnostics()" class="secondary">Télécharger le diagnostic</button>
-    </div></details></div></section><section id="backupSettings"><h2>Sauvegarder les réglages</h2><div class="stack"><p>Exportez les préférences avant de déplacer ou de modifier le radar.</p><button type="button" onclick="exportPreferences()">Télécharger les réglages</button><div class="row"><label for="prefsFile">Fichier de réglages (.json)</label><input id="prefsFile" type="file" accept=".json,application/json" data-nosave="1"></div><button type="button" class="secondary" onclick="importPreferences()">Restaurer les réglages</button><p class="hint">La sauvegarde exclut les mots de passe, les clés et les accès distants. Sur un autre radar, vous devrez les saisir à nouveau.</p></div></section><section id="firmwareSettings"><h2>Mise à jour du radar</h2><div class="stack"><form id="otaForm" onsubmit="uploadFirmware(event)"><label for="firmwareFile">Fichier du firmware (.bin)</label><input id="firmwareFile" name="firmware" type="file" accept=".bin" required><button type="submit">Installer la mise à jour</button></form><p id="otaMsg" role="status"></p><p class="hint">Gardez le radar alimenté pendant le transfert et le redémarrage. La mise à jour du programme conserve vos réglages.</p></div></section><section id="deviceActions"><h2>Redémarrage et réinitialisation</h2><div class="stack"><button type="button" class="secondary" onclick="reboot()">Redémarrer le radar</button><details><summary>Effacer la configuration</summary><div class="stack"><p>Cette action efface le Wi-Fi, les clés, le lieu, le vol et les accès distants.</p><button type="button" class="danger" onclick="factoryReset()">Effacer tous les réglages</button></div></details></div></section></div><div id="wizardFooter" class="wizard-footer" hidden><p id="wizardHint" role="status"></p><button id="wizardBack" type="button" class="secondary" onclick="wizardBackStep()">Précédent</button><button id="wizardSkip" type="button" class="secondary" onclick="wizardSkipStep()">Configurer plus tard</button><button id="wizardNext" type="button" onclick="wizardNextStep()">Continuer</button></div><footer class="hint">Cartes : <a href="https://www.geoapify.com/">Geoapify</a> · © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> · © <a href="https://openmaptiles.org/">OpenMapTiles</a><br>Suivi : <a href="https://airframes.io/">Airframes et ses contributeurs</a> · <a href="https://www.adsbdb.com/">ADSBDB</a></footer><div id="retrySettings" class="retry-actions" hidden><button type="button" onclick="saveConfig()">Réessayer l’enregistrement</button></div><p id="saveMsg" class="feedback" role="status" aria-live="polite"></p></main><script>
+    </div></details></div></section><section id="backupSettings"><h2>Sauvegarder les réglages</h2><div class="stack"><p>Exportez les préférences avant de déplacer ou de modifier le radar.</p><button type="button" onclick="exportPreferences()">Télécharger les réglages</button><div class="row"><label for="prefsFile">Fichier de réglages (.json)</label><input id="prefsFile" type="file" accept=".json,application/json" data-nosave="1"></div><button type="button" class="secondary" onclick="importPreferences()">Restaurer les réglages</button><p class="hint">La sauvegarde exclut les mots de passe, les clés et les accès distants. Sur un autre radar, vous devrez les saisir à nouveau.</p></div></section><section id="firmwareSettings"><h2>Mise à jour du radar</h2><div class="stack"><form id="otaForm" onsubmit="uploadFirmware(event)"><label for="firmwareFile">Fichier du firmware (.bin)</label><input id="firmwareFile" name="firmware" type="file" accept=".bin" required><button type="submit">Installer la mise à jour</button></form><p id="otaMsg" role="status"></p><p class="hint">Gardez le radar alimenté pendant le transfert et le redémarrage. La mise à jour du programme conserve vos réglages.</p></div></section><section id="deviceActions"><h2>Redémarrage et réinitialisation</h2><div class="stack"><button type="button" class="secondary" onclick="reboot()">Redémarrer le radar</button><details><summary>Effacer la configuration</summary><div class="stack"><p>Cette action efface le Wi-Fi, les clés, le lieu, le vol et les accès distants.</p><button type="button" class="danger" onclick="factoryReset()">Effacer tous les réglages</button></div></details></div></section></div><div id="wizardFooter" class="wizard-footer" hidden><p id="wizardHint" role="status"></p><button id="wizardBack" type="button" class="secondary" onclick="wizardBackStep()">Précédent</button><button id="wizardSkip" type="button" class="secondary" onclick="wizardSkipStep()">Configurer plus tard</button><button id="wizardNext" type="button" onclick="wizardNextStep()">Continuer</button></div><button id="wizardPause" type="button" hidden onclick="exitWizard()">Reprendre plus tard</button><footer class="hint">Cartes : <a href="https://www.geoapify.com/">Geoapify</a> · © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> · © <a href="https://openmaptiles.org/">OpenMapTiles</a><br>Suivi : <a href="https://airframes.io/">Airframes et ses contributeurs</a> · <a href="https://www.adsbdb.com/">ADSBDB</a></footer><div id="retrySettings" class="retry-actions" hidden><button type="button" onclick="saveConfig()">Réessayer l’enregistrement</button></div><p id="saveMsg" class="feedback" role="status" aria-live="polite"></p></main><script>
 let panelDirty=false;
 let saveTimer=0;
 let coordinateDirty=false;
@@ -102,14 +134,14 @@ async function saveRemotePhoneLink(){
 function formIsBusy(){ return panelDirty || coordinateDirty || wifiDirty || cfgForm.contains(document.activeElement); }
 let latestStatus=null,apiOnline=false,initialView=false;
 let wizardActive=false,wizardStep=0,wizardBusy=false,wizardDismissed=false;
-let wifiDirty=false;
+let wifiDirty=false,handoffNetwork='',handoffTimer=0;
 const pendingSections=new Set();
 let savingSettings=false;
 const wizardSteps=[
-  ['wifiSettings','Connexion Wi-Fi','Connectez le radar. Vous pourrez ensuite poursuivre sur votre réseau habituel.'],
-  ['locationSettings','Emplacement','Indiquez où le radar sera installé, puis enregistrez ce lieu.'],
-  ['mapKeySettings','Fond de carte','Facultatif : créez une clé Geoapify pour afficher la carte locale.'],
-  ['airframesSettings','Accès au suivi','Facultatif : enregistrez votre clé Airframes avant de choisir un vol.'],
+  ['wifiSettings','Connectez le radar au Wi-Fi','Choisissez votre réseau 2,4 GHz et saisissez son mot de passe.'],
+  ['locationSettings','Placez le radar sur la carte','Le radar recherchera les avions autour de ce lieu.'],
+  ['mapKeySettings','Ajoutez un fond de carte','Cette étape est facultative. Vous pouvez la passer.'],
+  ['airframesSettings','Activez le suivi de vol','Cette étape est facultative. Vous pouvez la passer.'],
   ['followSettings','Votre premier vol','Choisissez un vol, ou gardez cette étape pour votre prochain voyage.'],
   ['wizardReview','Tout est prêt','Vérifiez le récapitulatif. Vous pourrez ajuster chaque fonction plus tard.']
 ];
@@ -129,24 +161,32 @@ function wizardStorage(value){
 }
 function startWizard(resume=false){
   wizardActive=true;wizardDismissed=false;
-  wizardStep=resume?Math.max(0,Math.min(5,wizardStorage())):0;
-  document.body.classList.add('wizard');wizardPanel.hidden=false;wizardFooter.hidden=false;
+  const s=latestStatus;
+  const connected=s?.wifiConnected&&s.wifiSsid&&s.connectedSsid===s.wifiSsid;
+  wizardStep=resume&&connected?(s.locationConfigured?Math.max(2,Math.min(5,wizardStorage())):1):0;
+  document.body.classList.add('wizard');wizardPanel.hidden=wizardPause.hidden=false;
   renderWizard();if(wizardStep===0&&!wifiScanDone) scanWifi();
 }
 function exitWizard(goHome=true){
   wizardActive=false;wizardDismissed=true;wizardBusy=false;
-  document.body.classList.remove('wizard');wizardPanel.hidden=true;wizardFooter.hidden=true;
+  password.placeholder='Laissez vide pour conserver le mot de passe';
+  document.body.classList.remove('wizard');wizardPanel.hidden=wizardPause.hidden=wizardFooter.hidden=true;
   document.querySelectorAll('.wizard-current').forEach(s=>s.classList.remove('wizard-current'));
   if(goHome) showTab('home');
 }
 function renderWizard(){
   if(!wizardActive) return;
+  if(wizardStep===0) password.placeholder=latestStatus?.wifiSsid===ssid.value&&ssid.value?'Laissez vide pour le conserver':'Mot de passe du réseau';
   if(wizardStep===4&&!latestStatus?.airframesKeyConfigured) wizardStep=3;
   const step=wizardSteps[wizardStep],s=latestStatus||{};
   document.querySelectorAll('.wizard-current').forEach(el=>el.classList.remove('wizard-current'));
   document.getElementById(step[0]).classList.add('wizard-current');
   wizardTitle.textContent=step[1];wizardDescription.textContent=step[2];
-  wizardProgress.innerHTML=wizardSteps.map((item,i)=>'<li class="'+(i===wizardStep?'current':i<wizardStep?'done':'')+'"'+(i===wizardStep?' aria-current="step"':'')+'>'+(i+1)+'. '+item[1]+'</li>').join('');
+  if(wizardPanel.dataset.task!==step[0]){
+    wizardPanel.dataset.task=step[0];
+    wizardTitle.focus({preventScroll:true});window.scrollTo(0,0);
+  }
+  wizardBack.hidden=wizardStep===0;
   wizardBack.disabled=wizardStep===0||wizardBusy;
   wizardSkip.hidden=wizardStep<2||wizardStep===5;wizardSkip.disabled=wizardBusy;
   let ready=false,hint='';
@@ -156,7 +196,8 @@ function renderWizard(){
   if(wizardStep===3){ready=apiOnline&&s.airframesKeyConfigured&&!airframesApiKey.value.trim()&&!clearAirframesApiKey.checked;hint=ready?'Clé enregistrée. Le premier suivi vérifiera l’accès à Airframes.':'Enregistrez une clé avant de configurer un vol, ou passez cette fonction.';}
   if(wizardStep===4){ready=apiOnline&&s.followEnabled&&!followDirty;hint=ready?'Vol enregistré. La recherche dépend de la date et de la couverture.':'Enregistrez le vol, ou choisissez de le configurer plus tard.';}
   if(wizardStep===5){ready=apiOnline&&s.wifiConnected&&s.locationConfigured;hint='Terminer enregistre la fin de l’assistant sur le radar.';}
-  wizardHint.textContent=apiOnline?hint:'Connexion au radar perdue. Reconnectez le téléphone au Wi-Fi indiqué sur son écran.';
+  wizardFooter.hidden=wizardStep===0&&apiOnline&&!ready;
+  wizardHint.textContent=apiOnline?hint:'Connexion perdue. Rejoignez le Wi-Fi indiqué sur le radar, puis scannez son QR code.';
   wizardNext.disabled=!ready||wizardBusy;wizardNext.textContent=wizardStep===5?'Terminer la configuration':'Continuer';
   wizardSummary.textContent='Wi-Fi : '+(s.wifiConnected?'connecté':'à vérifier')+'. Emplacement : '+(s.locationName||'coordonnées enregistrées')+'. Carte : '+(s.geoapifyKeyConfigured?'clé enregistrée':'à configurer plus tard')+'. Suivi : '+(s.followEnabled?'vol '+(s.followFlight||'enregistré'):s.airframesKeyConfigured?'clé prête, aucun vol activé':'à configurer plus tard')+'.';
   wizardStorage(wizardStep);
@@ -168,7 +209,7 @@ async function wizardNextStep(){
     if(await postConfig(new URLSearchParams({partial:'1',setupCompleted:'1'}),'Configuration terminée.')){wizardStorage(null);exitWizard();}
     wizardBusy=false;renderWizard();return;
   }
-  ++wizardStep;renderWizard();window.scrollTo({top:0,behavior:'smooth'});
+  ++wizardStep;renderWizard();
 }
 function wizardBackStep(){if(wizardBusy||wizardStep===0)return;wizardStep=wizardStep===5&&!latestStatus?.airframesKeyConfigured?3:wizardStep-1;renderWizard();}
 function wizardSkipStep(){if(wizardBusy||wizardStep<2||wizardStep>4)return;wizardStep=wizardStep===2?3:5;renderWizard();}
@@ -180,6 +221,7 @@ function updateRangeValues(){
   });
 }
 function updateOverview(s){
+  wifiNext.textContent=s.setupApActive||!s.wifiConnected?'Suivant':'Enregistrer et connecter';
   connectionBadge.textContent=s.wifiConnected?'Radar connecté':'Configuration du Wi-Fi';
   overviewWifi.textContent=s.wifiConnected?'Wi-Fi connecté':'Wi-Fi à connecter';
   overviewLocation.textContent=s.locationConfigured?(s.locationName||'Emplacement enregistré'):'Emplacement à confirmer';
@@ -203,6 +245,7 @@ async function refresh(){
     if(r.ok===false) throw Error('status');
     const s=await r.json();latestStatus=s;apiOnline=true;
     updateOverview(s);
+    if(handoffNetwork) updateHandoff(s);
     if(!initialView){
       initialView=true;
       showTab(typeof location!=='undefined'?location.hash.slice(1):'home',false);
@@ -302,10 +345,11 @@ async function post(url){ await fetch(url,{method:'POST'}); refresh(); }
 function downloadDiagnostics(){ location.href='/api/diagnostics'; }
 function exportPreferences(){ location.href='/api/config/export'; }
 function selectWifiNetwork(){
-  if(!ssidSelect.value) return;
+  ssid.parentElement.classList.toggle('manual-ssid',!!ssidSelect.value);
+  if(!ssidSelect.value){ssid.focus();return;}
   ssid.value=ssidSelect.value;
   wifiDirty=true;renderWizard();
-  saveMsg.textContent='Réseau modifié. Utilisez « Enregistrer et connecter ».';
+  if(!wizardActive) saveMsg.textContent='Réseau modifié.';
 }
 async function scanWifi(){
   wifiScanDone=true;
@@ -329,6 +373,7 @@ async function scanWifi(){
     ssidSelect.innerHTML=html;
     if(previous) ssidSelect.value=previous;
   }catch(e){
+    ssid.parentElement.classList.remove('manual-ssid');
     ssidSelect.innerHTML='<option value="">Recherche impossible — saisissez le nom du réseau</option>';
   }
 }
@@ -373,15 +418,18 @@ async function postConfig(params, okText){
   try{
     params.set('mapEnabled','1');
     const r=await fetch('/api/config',{method:'POST',body:params});
-    const j=await r.json().catch(()=>({ok:false,error:r.status}));
+    const j=await r.json().catch(()=>null);
+    if(!j&&r.ok&&params.has('ssid')&&handoffNetwork) return null;
+    if(!j){saveMsg.textContent='Réponse du radar illisible.';return false;}
     saveMsg.textContent=j.ok?okText:'Échec de l’enregistrement : '+(j.error||r.status);
     if(j.ok){
       const message=saveMsg.textContent;
       setTimeout(()=>{if(saveMsg.textContent===message)saveMsg.textContent='';},4500);
-      await refresh();
+      if(!params.has('ssid')) await refresh();
     }
     return !!j.ok;
   }catch(e){
+    if(params.has('ssid')&&handoffNetwork) return null;
     saveMsg.textContent='Enregistrement impossible : le radar est injoignable.';
     return false;
   }
@@ -410,16 +458,84 @@ async function saveAirframesKey(){
     refresh();
   }
 }
-async function saveWifi(){
+function updateHandoff(s){
+  const ip=s.stationIp;
+  if(!s.wifiConnected||s.connectedSsid!==handoffNetwork||!ip||ip===s.setupIp||ip==='0.0.0.0'||
+     !/^([0-9]{1,3}\.){3}[0-9]{1,3}$/.test(ip)||ip.split('.').some(n=>Number(n)>255)) return;
+  clearTimeout(handoffTimer);
+  if(!homeAddress.hidden){
+    homeAddress.href=homeAddress.textContent='http://'+ip+'/';
+    handoffTitle.textContent='Le radar est connecté';
+    handoffHint.textContent='Rejoignez ce Wi-Fi sur le téléphone, puis ouvrez cette adresse dans votre navigateur.';
+    qrHelp.textContent='Si la fenêtre se ferme, scannez le QR code du radar. Un appui long sur l’adresse permet aussi de la copier.';
+    return;
+  }
+  radarLink.href='http://'+ip+'/';
+  radarLink.hidden=false;
+  handoffTitle.textContent='Le radar est connecté';
+  handoffHint.textContent='Rejoignez ce Wi-Fi sur votre téléphone, puis touchez le bouton ci-dessous.';
+  qrHelp.textContent='Si la page ne s’ouvre pas, scannez le nouveau QR code du radar.';
+}
+function returnToWifi(){
+  clearTimeout(handoffTimer);
+  handoffNetwork='';wifiHandoff.hidden=true;
+  saveMsg.textContent='';ssidSelect.focus();refresh();
+}
+function showQrHelp(){
+  if(!handoffNetwork||!radarLink.hidden||homeAddress.textContent) return;
+  handoffTitle.textContent='Scannez le nouveau QR code';
+  handoffHint.textContent='Quand le radar affiche votre réseau, rejoignez-le sur le téléphone et scannez le code avec l’appareil photo.';
+  qrHelp.textContent='Si le radar affiche toujours DesktopAirspace-Setup, vérifiez le mot de passe du Wi-Fi.';
+}
+async function saveWifi(confirmed=false){
   const network=ssid.value.trim(),secret=password.value;
   if(!network){saveMsg.textContent='Choisissez ou saisissez le nom du réseau.';return false;}
   const changing=network!==latestStatus?.wifiSsid;
   if(changing&&!secret&&!wifiOpenNetwork.checked){saveMsg.textContent='Saisissez le mot de passe du nouveau réseau, ou cochez « sans mot de passe ».';return false;}
   const body=new URLSearchParams({partial:'1',ssid:network});
   if(secret||wifiOpenNetwork.checked){body.set('wifiUpdate','1');body.set('password',wifiOpenNetwork.checked?'':secret);}
-  const ok=await postConfig(body,'Wi-Fi enregistré. Attendez la connexion ; si la page se ferme, utilisez l’adresse affichée sur le radar.');
+  const switchNetwork=latestStatus?.setupApActive||!latestStatus?.wifiConnected;
+  if(!confirmed&&switchNetwork){
+    homeNetwork.textContent=network;
+    handoffTitle.textContent='Le radar va changer de réseau';
+    handoffHint.textContent='La connexion à DesktopAirspace-Setup va se couper. Après confirmation, gardez cette page ouverte et attendez le bouton « Continuer la configuration ».';
+    qrHelp.textContent='Si le bouton n’apparaît pas, rejoignez ce Wi-Fi et scannez le nouveau QR code du radar avec l’appareil photo du téléphone.';
+    homeAddress.hidden=!latestStatus?.setupApActive;homeAddress.textContent='';
+    if(!homeAddress.hidden){
+      handoffHint.textContent='La connexion va se couper et cette fenêtre peut se fermer. Vous pourrez reprendre sur le Wi-Fi de la maison.';
+      qrHelp.textContent='Après confirmation, rejoignez ce réseau sur le téléphone. Scannez le nouveau QR code du radar avec l’appareil photo pour reprendre la configuration.';
+    }
+    confirmWifi.hidden=false;editWifi.textContent='Modifier le réseau';
+    radarLink.hidden=true;radarLink.removeAttribute('href');
+    wifiHandoff.hidden=false;
+    wifiHandoff.focus({preventScroll:true});window.scrollTo(0,0);
+    return;
+  }
+  if(confirmed){
+    if(confirmWifi.hidden||wifiHandoff.hidden) return;
+    if(network!==homeNetwork.textContent){returnToWifi();return;}
+    confirmWifi.hidden=true;
+    handoffNetwork=network;
+    handoffTitle.textContent='Connexion en cours';
+    handoffHint.textContent='Gardez cette page ouverte. Le bouton « Continuer la configuration » apparaîtra dès que le radar aura transmis son adresse.';
+    if(!homeAddress.hidden){
+      handoffHint.textContent='Quand le radar affiche votre réseau, rejoignez-le sur le téléphone puis scannez le nouveau QR code du radar.';
+    }
+    editWifi.textContent='Vérifier le Wi-Fi';
+    handoffTimer=setTimeout(showQrHelp,10000);
+    for(const ms of [1000,2500,4000,5500]) setTimeout(()=>{
+      if(handoffNetwork===network&&radarLink.hidden&&!homeAddress.textContent&&apiOnline) refresh();
+    },ms);
+  }
+  const ok=await postConfig(body,'Wi-Fi enregistré.');
+  if(confirmed&&ok===false&&handoffNetwork===network){
+    clearTimeout(handoffTimer);
+    wifiHandoff.hidden=true;handoffNetwork='';ssidSelect.focus();
+    return false;
+  }
   if(ok&&ssid.value.trim()===network&&password.value===secret){password.value='';wifiOpenNetwork.checked=false;wifiDirty=false;}
-  await refresh();return ok;
+  if(!confirmed) await refresh();
+  return ok;
 }
 async function saveMapKey(){
   const submitted=geoapifyApiKey.value.trim(),clear=clearGeoapifyApiKey.checked;
@@ -470,10 +586,88 @@ function scheduleCoordinateSave(){coordinateDirty=true;saveMsg.textContent='Empl
 function usePhoneTimezone(){
   try{timezone.value=Intl.DateTimeFormat().resolvedOptions().timeZone;scheduleCoordinateSave();}catch(e){saveMsg.textContent='Saisissez votre fuseau horaire manuellement.';}
 }
+function offerMapPosition(message){
+  locationHelp.textContent=message+' Pour une saisie manuelle, dans Plans ou Google Maps, appuyez longuement sur votre position, copiez les coordonnées et collez-les ci-dessous.';
+  locationPaste.hidden=false;
+}
+function parseMapPoint(raw){
+  let value=raw.trim().replace(/[−–]/g,'-').replace(/[\u200e\u200f\u2066-\u2069]/g,'');
+  if(/^https?:\/\//i.test(value)){
+    try{
+      const params=new URL(value).searchParams;
+      value=params.get('coordinate')||params.get('ll')||params.get('q')||params.get('query')||'';
+    }catch{return null;}
+  }
+  value=value.replace(/^\(([\s\S]*)\)$/,'$1').replace(/[′’]/g,"'").replace(/[″”]/g,'"').trim();
+  if(value.includes("'")){
+    let invalid=false;
+    value=value.replace(/(\d+)\s*°\s*(\d+(?:[.,]\d+)?)\s*'(?:\s*(\d+(?:[.,]\d+)?)\s*")?\s*([NSEWO])/gi,(_,deg,min,sec,dir)=>{
+      const m=Number(min.replace(',','.')),s=Number((sec||'0').replace(',','.'));
+      if(m>=60||s>=60) invalid=true;
+      return (Number(deg)+m/60+s/3600).toFixed(6)+dir+' ';
+    }).trim();
+    if(invalid)return null;
+  }
+  value=value.replace(/\s*°/g,'');
+  const pair=value.match(/^([+-]?\d+(?:[.,]\d+)?)\s*([NS])?(?:\s*[,;]\s*|\s+)([+-]?\d+(?:[.,]\d+)?)\s*([EOW])?$/i);
+  if(!pair)return null;
+  function axis(number,direction){
+    const n=Number(number.replace(',','.'));
+    if(!direction)return n;
+    return /[SOW]/i.test(direction)?-Math.abs(n):n<0?NaN:n;
+  }
+  const a=axis(pair[1],pair[2]),b=axis(pair[3],pair[4]);
+  return Math.abs(a)<=90&&Math.abs(b)<=180?[a,b]:null;
+}
+function fillCoordinates(value=coordinates.value){
+  const point=parseMapPoint(value);
+  if(!point){
+    locationHelp.textContent='Collez la latitude et la longitude, par exemple 48.8566, 2.3522.';
+    return;
+  }
+  lat.value=String(point[0]);
+  lon.value=String(point[1]);
+  scheduleCoordinateSave();
+  locationHelp.textContent='Vérifiez les coordonnées, puis enregistrez cet emplacement.';
+  return true;
+}
+document.querySelectorAll('#lat,#lon').forEach(field=>field.addEventListener('paste',event=>{
+  const value=event.clipboardData?.getData('text/plain');
+  if(value&&parseMapPoint(value)){
+    event.preventDefault();
+    fillCoordinates(value);
+  }
+}));
+const positionOrigin='https://pbouffaut.github.io';
+let positionWindow=null;
+function suggestPosition(latitude,longitude){
+  lat.value=latitude.toFixed(6);
+  lon.value=longitude.toFixed(6);
+  locationPaste.hidden=true;
+  scheduleCoordinateSave();
+  locationHelp.textContent='Position reçue. Vérifiez-la, puis enregistrez cet emplacement.';
+}
+window.addEventListener('message',event=>{
+  if(!positionWindow||event.source!==positionWindow||event.origin!==positionOrigin||event.data?.type!=='radar-position')return;
+  const {lat,lon}=event.data;
+  if(!Number.isFinite(lat)||!Number.isFinite(lon)||Math.abs(lat)>90||Math.abs(lon)>180)return;
+  suggestPosition(lat,lon);
+  positionWindow.postMessage('position-received',positionOrigin);
+  positionWindow=null;
+});
 function usePhoneLocation(){
-  if(!navigator.geolocation){locationHelp.textContent='Saisissez les coordonnées manuellement depuis votre application de cartes.';return;}
-  locationHelp.textContent='Recherche de la position…';
-  navigator.geolocation.getCurrentPosition(pos=>{lat.value=pos.coords.latitude.toFixed(6);lon.value=pos.coords.longitude.toFixed(6);scheduleCoordinateSave();locationHelp.textContent='Position proposée. Vérifiez-la puis enregistrez cet emplacement.';},()=>{locationHelp.textContent='Le téléphone ne partage pas sa position sur cette page. Dans Google Maps, appuyez longuement sur le lieu et copiez sa latitude et sa longitude ici.';},{timeout:10000,maximumAge:60000});
+  if(!window.isSecureContext||!navigator.geolocation){
+    if(!latestStatus?.wifiConnected||latestStatus.setupApActive){
+      offerMapPosition('Ouvrez la page sur le Wi-Fi de la maison pour partager votre position.');
+      return;
+    }
+    positionWindow=window.open(positionOrigin+'/airspace-position/#'+location.origin,'_blank');
+    offerMapPosition(positionWindow?'Autorisez la localisation dans la nouvelle page. Si elle ne charge pas, vérifiez votre accès Internet.':'Autorisez les fenêtres dans Safari et réessayez.');
+    return;
+  }
+  locationHelp.textContent='Autorisez la localisation sur votre téléphone.';
+  navigator.geolocation.getCurrentPosition(pos=>suggestPosition(pos.coords.latitude,pos.coords.longitude),
+    e=>offerMapPosition(e.code===1?'Accès à la position refusé.':'Position indisponible.'),{timeout:10000,maximumAge:60000});
 }
 function clamp(n,min,max){ return Math.max(min,Math.min(max,n)); }
 async function rotateScreen(){
@@ -516,7 +710,8 @@ function handleSettingsEdit(e){
   const el=e.target;updateRangeValues();
   if(el.closest('#airframesSettings')||el.closest('#mapKeySettings')){renderWizard();return;}
   if(el.closest('#followSettings')){followDirty=true;++followRevision;renderWizard();return;}
-  if(el.closest('#wifiSettings')){wifiDirty=true;saveMsg.textContent='Wi-Fi modifié. Utilisez « Enregistrer et connecter ».';renderWizard();return;}
+  if(el.closest('#wifiSettings')){wifiDirty=true;if(!wizardActive) saveMsg.textContent='Wi-Fi modifié.';renderWizard();return;}
+  if(el===coordinates)return;
   if(el.closest('#locationSettings')){scheduleCoordinateSave();return;}
   if(el.dataset.nosave==='1'||el.type==='password'||el.type==='file')return;
   if(e.type==='input'&&el.type==='color')return;

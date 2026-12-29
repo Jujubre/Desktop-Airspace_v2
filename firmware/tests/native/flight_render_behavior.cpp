@@ -85,6 +85,30 @@ int main(int argc,char** argv) {
     data.position.latitude=51.8;data.position.longitude=-87.8;data.position.trackDeg=220;
     data.position.hasAltitude=false;data.position.motionDerived=true;data.lastAltitudeAgeSec=14000;
   }
+  std::vector<uint8_t> reliefBytes;
+  if(argc>4){
+    std::ifstream relief(argv[4],std::ios::binary);
+    reliefBytes.assign(std::istreambuf_iterator<char>(relief),std::istreambuf_iterator<char>());
+    assert(micro_radar::flight::validRelief(reliefBytes.data(),reliefBytes.size()));
+    reliefBytes.back()^=1;
+    assert(!micro_radar::flight::validRelief(reliefBytes.data(),reliefBytes.size()));
+    reliefBytes.back()^=1;
+    flight_atlas.relief=reliefBytes.data()+16;
+  }
+  if(scenario=="relief"){
+    display_state.flightZoomPermille=8000;
+    data.position.latitude=-32.8;data.position.longitude=-70.1;
+    data.trailCount=0;
+  }
+  if(scenario=="times"){
+    display_state.flightView=2;
+    strcpy(data.originCity,"Montréal");strcpy(data.originCountry,"Canada");
+    strcpy(data.destination,"SCL");strcpy(data.destinationCity,"Santiago");strcpy(data.destinationCountry,"Chili");
+    strcpy(data.target.number,"AC52");
+    strcpy(data.target.date,"2026-12-29");
+    data.departedAt=micro_radar::flight::dateEpoch(data.target.date)+3600;
+    data.arrivalEstimate=data.departedAt+7*3600;
+  }
   if (scenario=="zoom") display_state.flightZoomPermille=4000;
   if (scenario=="estimated" || scenario=="estimate_long") {
     data.source=micro_radar::flight::Source::Airframes;
@@ -98,30 +122,29 @@ int main(int argc,char** argv) {
   }
   if (scenario=="idle" || scenario=="idle_local" || scenario=="idle_transition") {
     data.target.enabled=false;
-    if(scenario=="idle_local")strcpy(display_state.flightSetupUrl,"http://192.168.1.108/#followSettings");
-    else strcpy(display_state.flightSetupUrl,"https://control.example.workers.dev/#device=0123456789abcdef0123456789abcdef&key=EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE");
   }
   drawFrame();
-  if (!cockpit) finishGlobe();
+  if (!display_state.flightView) finishGlobe();
   assert(flight_cache_valid && flushCount);
   const auto initial=screen;
   const unsigned before=flushCount; drawFrame(); assert(flushCount==before);
   if (argc>2) writePreview(argv[2]);
   if (scenario=="idle" || scenario=="idle_local" || scenario=="idle_transition") {
-    assert(flight_idle_active && flight_idle_qr_valid);
-    const auto rect=idleQrRect();
-    assert(rect.x>0 && rect.y>0 && rect.side>=100 && rect.y+rect.side<432);
+    assert(flight_idle_active && !qrValid);
+    assert(screen[240*480+10] && screen[240*480+470]);
     fakeNow+=20;drawFrame();assert(flushCount==before); // No redraw on age alone between animation ticks.
     fakeNow+=500;drawFrame();
     assert(screen!=initial && flight_idle_frames>=2);
-    for(int y=rect.y;y<rect.y+rect.side;++y)for(int x=rect.x;x<rect.x+rect.side;++x)
-      assert(screen[y*480+x]==initial[y*480+x]); // Stable QR while Earth rotates.
+    unsigned moved=0;
+    for(int y=170;y<340;++y)for(int x=160;x<320;++x)
+      if(screen[y*480+x]!=initial[y*480+x])++moved;
+    assert(moved>100);
     if (scenario=="idle_transition") {
       data.target.enabled=true;drawFrame();finishGlobe();
       assert(!flight_idle_active && flight_globe_valid);
       data.arrivedAt=1797630000;drawFrame();assert(flight_idle_active);
       display_state.flightOpen=false;drawFrame();assert(!flight_cache_valid && !flight_idle_active);
-      display_state.flightOpen=true;drawFrame();assert(flight_idle_active && flight_idle_qr_valid);
+      display_state.flightOpen=true;drawFrame();assert(flight_idle_active && !qrValid);
     }
   } else if (scenario=="estimated" || scenario=="estimate_long") {
     const auto observed=data.position;

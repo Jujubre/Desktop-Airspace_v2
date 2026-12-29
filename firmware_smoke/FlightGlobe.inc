@@ -55,7 +55,8 @@ uint16_t flightGlobePixel(const micro_radar::flight::GlobeView& view,int x,int y
   const auto terrain=atlas ? flight_atlas.sample(latitude,longitude) : micro_radar::flight::AtlasColor{9+66*land,66+68*land,104+10*land};
   const float nz=sqrtf(fmaxf(0,1-squared));
   // Decorative studio light, not a claimed real-time day/night terminator.
-  const float light=(atlas?.46f:.20f)+(atlas?.54f:.80f)*fmaxf(0,-0.40f*nx+0.40f*ny+0.78f*nz);
+  const float relief=flight_atlas.relief && view.zoom>2 ? flight_atlas.detail(latitude,longitude)*fminf(1,(view.zoom-2)*.5f) : 0;
+  const float light=.14f*relief+(atlas?.46f:.20f)+(atlas?.54f:.80f)*fmaxf(0,-0.40f*nx+0.40f*ny+0.78f*nz);
   const float rim=1-nz,atmosphere=rim*rim*rim*0.38f;
   // A small ordered dither avoids broad illumination bands on RGB565 panels.
   static const int8_t matrix[]={0,8,2,10,12,4,14,6,3,11,1,9,15,7,13,5};
@@ -64,6 +65,39 @@ uint16_t flightGlobePixel(const micro_radar::flight::GlobeView& view,int x,int y
   const uint8_t green=max(0,min(255,static_cast<int>(terrain.green*light+90*atmosphere)+noise/4));
   const uint8_t blue=max(0,min(255,static_cast<int>(terrain.blue*light+145*atmosphere)+noise/2));
   return rgb565(red,green,blue);
+}
+void drawGlobeSegment(const micro_radar::flight::GlobeView& view,
+                      micro_radar::flight::SphereVector first,micro_radar::flight::SphereVector last,
+                      uint16_t color,uint8_t alpha=255,uint8_t width=1) {
+  auto a=view.project(first),b=view.project(last);
+  if (!micro_radar::flight::clipGlobeSegment(a,b,view.zoom)) return;
+  if (!micro_radar::flight::clipGlobeViewport(a,b)) return;
+  drawWideLineAlpha(lroundf(a.x),lroundf(a.y),lroundf(b.x),lroundf(b.y),color,alpha,width);
+}
+// Project the vector layer once per completed surface, outside the live HUD.
+void drawAtlasLines(const micro_radar::flight::GlobeView& view,const uint8_t* cursor,const uint8_t* end,uint16_t color,uint8_t alpha) {
+  using namespace micro_radar::flight;
+  const float span=asinf(fminf(1,238.f/(GlobeView::radius*view.zoom)))*57.29578f+2;
+  const float lonSpan=fabsf(view.latitude)+span>=90 ? 180 :
+      asinf(fminf(1,sinf(span*.017453293f)/cosf(view.latitude*.017453293f)))*57.29578f;
+  while(cursor<end) {
+    const int count=atlasInt(cursor);
+    const float south=atlasInt(cursor+2)*.01f,north=atlasInt(cursor+4)*.01f;
+    const float west=atlasInt(cursor+6)*.01f,east=atlasInt(cursor+8)*.01f;
+    cursor+=10;
+    const float distance=fabsf(view.longitude-(east+west)*.5f);
+    if(north<view.latitude-span || south>view.latitude+span ||
+       fminf(distance,360-distance)>lonSpan+(east-west)*.5f) {
+      cursor+=count*4;
+      continue;
+    }
+    SphereVector prev {};
+    for(int i=0;i<count;++i,cursor+=4) {
+      const auto point=sphereVector(atlasInt(cursor)*.01f,atlasInt(cursor+2)*.01f);
+      if(i) drawGlobeSegment(view,prev,point,color,alpha);
+      prev=point;
+    }
+  }
 }
 bool prepareFlightGlobe(const micro_radar::flight::Snapshot& data) {
   if (!scene_framebuffer || !scene_build_framebuffer) return false;
@@ -97,6 +131,14 @@ bool prepareFlightGlobe(const micro_radar::flight::Snapshot& data) {
     for (int x=0;x<480;++x)
       scene_build_framebuffer[flight_globe_row*480+x]=flightGlobePixel(flight_globe_build_view,x,flight_globe_row);
   if (flight_globe_row<480) return false;
+  if(flight_atlas.shores) {
+    auto* saved=framebuffer;
+    framebuffer=scene_build_framebuffer;
+    const auto& view=flight_globe_build_view;
+    if(view.zoom>=2) drawAtlasLines(view,flight_atlas.shores,flight_atlas.borders,rgb565(5,53,78),140);
+    drawAtlasLines(view,flight_atlas.borders,flight_atlas.towns,rgb565(65,44,48),view.zoom>=2?145:70);
+    framebuffer=saved;
+  }
   auto* previous=scene_framebuffer;
   scene_framebuffer=scene_build_framebuffer;
   scene_build_framebuffer=previous;
@@ -110,14 +152,6 @@ void resetFlightGlobe() {
   flight_globe_valid=flight_globe_building=false;
   flight_globe_row=0;
   flight_idle_projection_valid=false;
-}
-void drawGlobeSegment(const micro_radar::flight::GlobeView& view,
-                      micro_radar::flight::SphereVector first,micro_radar::flight::SphereVector last,
-                      uint16_t color,uint8_t alpha=255,uint8_t width=1) {
-  auto a=view.project(first),b=view.project(last);
-  if (!micro_radar::flight::clipGlobeSegment(a,b,view.zoom)) return;
-  if (!micro_radar::flight::clipGlobeViewport(a,b)) return;
-  drawWideLineAlpha(lroundf(a.x),lroundf(a.y),lroundf(b.x),lroundf(b.y),color,alpha,width);
 }
 void drawGlobeTrail(const micro_radar::flight::GlobeView& view,
                     const micro_radar::flight::TrailPoint& first,const micro_radar::flight::TrailPoint& last,uint16_t color) {

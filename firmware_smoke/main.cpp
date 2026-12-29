@@ -1,8 +1,12 @@
+#include "../firmware/include/flight/AirportTimes.h"
 #ifdef MICRO_RADAR_NATIVE_RENDER
 #include "../firmware/tests/native/RendererHardware.h"
 #else
 #include <Arduino.h>
 #include <LittleFS.h>
+#ifdef BOARD_WAVESHARE_S3_TOUCH_LCD_28C
+#include <Wire.h>
+#endif
 
 #include "driver/gpio.h"
 #include "driver/ledc.h"
@@ -36,7 +40,9 @@ constexpr int kProjectionRadius = 232;
 constexpr const char* kRendererRevision = "layered-r53-settings-assistant";
 
 #ifndef MICRO_RADAR_NATIVE_RENDER
+#ifndef BOARD_WAVESHARE_S3_TOUCH_LCD_28C
 constexpr gpio_num_t kSpiCs = GPIO_NUM_42;
+#endif
 constexpr gpio_num_t kSpiSck = GPIO_NUM_2;
 constexpr gpio_num_t kSpiSda = GPIO_NUM_1;
 constexpr gpio_num_t kBacklight = GPIO_NUM_6;
@@ -502,7 +508,9 @@ void flushFullFrame() {
 
 #ifndef MICRO_RADAR_NATIVE_RENDER
 void write9(bool data_bit, uint8_t value) {
+#ifndef BOARD_WAVESHARE_S3_TOUCH_LCD_28C
   gpio_set_level(kSpiCs, 0);
+#endif
   gpio_set_level(kSpiSck, 0);
 
   gpio_set_level(kSpiSda, data_bit ? 1 : 0);
@@ -515,7 +523,9 @@ void write9(bool data_bit, uint8_t value) {
     gpio_set_level(kSpiSck, 0);
   }
 
+#ifndef BOARD_WAVESHARE_S3_TOUCH_LCD_28C
   gpio_set_level(kSpiCs, 1);
+#endif
 }
 
 void sendCommand(uint8_t command) {
@@ -536,12 +546,28 @@ void sendCommandData(uint8_t command, const uint8_t* data, uint8_t data_size, ui
   }
 }
 
+#ifdef BOARD_WAVESHARE_S3_TOUCH_LCD_28C
+bool writeExpander(uint8_t reg, uint8_t value) {
+  Wire.beginTransmission(0x20);
+  Wire.write(reg);
+  Wire.write(value);
+  if (Wire.endTransmission() == 0) return true;
+  Serial.println("TCA9554 write failed");
+  return false;
+}
+#endif
+
 void init3WireSpi() {
   gpio_config_t io_conf = {};
   io_conf.mode = GPIO_MODE_OUTPUT;
-  io_conf.pin_bit_mask = (1ULL << kSpiCs) | (1ULL << kSpiSck) | (1ULL << kSpiSda);
+  io_conf.pin_bit_mask = (1ULL << kSpiSck) | (1ULL << kSpiSda);
+#ifndef BOARD_WAVESHARE_S3_TOUCH_LCD_28C
+  io_conf.pin_bit_mask |= 1ULL << kSpiCs;
+#endif
   gpio_config(&io_conf);
+#ifndef BOARD_WAVESHARE_S3_TOUCH_LCD_28C
   gpio_set_level(kSpiCs, 1);
+#endif
   gpio_set_level(kSpiSck, 0);
   gpio_set_level(kSpiSda, 0);
 }
@@ -1699,6 +1725,76 @@ void drawScopeBezel(uint16_t edge, uint16_t dim, uint16_t text, bool showOuterRa
   }
 }
 
+constexpr int kMaxQrVersion=13;
+uint8_t qrModules[qrcodegen_BUFFER_LEN_FOR_VERSION(kMaxQrVersion)] {};
+char qrPayload[320] {};
+bool qrValid=false;
+void prepareQr(const char* url) {
+  if(!strcmp(url,qrPayload))return;
+  snprintf(qrPayload,sizeof(qrPayload),"%s",url);
+  uint8_t scratch[qrcodegen_BUFFER_LEN_FOR_VERSION(kMaxQrVersion)] {};
+  qrValid=url[0]&&qrcodegen_encodeText(url,scratch,qrModules,qrcodegen_Ecc_MEDIUM,1,kMaxQrVersion,qrcodegen_Mask_AUTO,true);
+}
+void drawQr(int left, int top, int module) {
+  const int modules = qrcodegen_getSize(qrModules);
+  const int side = (modules + 8) * module;
+  fillRect(left, top, side, side, 0xffff);
+  for (int y = 0; y < modules; ++y)
+    for (int x = 0; x < modules; ++x)
+      if (qrcodegen_getModule(qrModules, x, y))
+        fillRect(left + (x + 4) * module, top + (y + 4) * module, module, module, 0);
+}
+
+void drawInitialSetup(uint16_t text, uint16_t accent, uint16_t muted) {
+  const auto& s = displayState();
+  const bool home = s.wifiConnected && s.stationIp[0] && strcmp(s.stationIp, "0.0.0.0");
+  const bool phone = s.setupApReady && s.setupPhoneConnected && s.setupIp[0] && strcmp(s.setupIp, "0.0.0.0");
+  const bool panel = home || phone;
+  drawCenteredText(39, panel ? "ÉTAPE 2 / 2" : "ÉTAPE 1 / 2", accent, 2);
+  if (!home && !s.setupApReady) {
+    drawCenteredText(100, s.savedWifiAvailable ? "WI-FI MAISON" : "BIENVENUE", text, 3);
+    if (s.savedWifiAvailable) {
+      drawCenteredText(156, s.wifiSsid, accent, textWidth(s.wifiSsid, 2) <= 410 ? 2 : 1);
+      drawCenteredText(201, s.wifiConnecting ? "CONNEXION EN COURS..." : "RÉSEAU INDISPONIBLE", text, 2);
+    } else {
+      drawCenteredText(166, "PRENEZ VOTRE TÉLÉPHONE", text, 2);
+      drawCenteredText(203, "POUR CONFIGURER LE RADAR", text, 2);
+    }
+    drawCenteredText(261, "WI-FI DU RADAR OUVERT PENDANT 5 MIN", muted, 1);
+    fillRoundRectAlpha(100, 302, 280, 48, 12, accent, 255);
+    drawCenteredText(319, s.setupActive ? "ARRÊTER" : "ACTIVER WI-FI RADAR", rgb565(3,16,20), 2);
+    if (s.setupActive) drawCenteredText(377, "NOUVEL ESSAI EN COURS", muted, 2);
+    else if (s.savedWifiAvailable) drawCenteredText(377, "RÉESSAYER MAISON", text, 2);
+    return;
+  }
+
+  drawCenteredText(73, home ? "SCANNEZ POUR CONFIGURER" : phone ? "FERMEZ LA CAMÉRA" : "SCANNEZ POUR REJOINDRE", text, 2);
+  char url[32];
+  snprintf(url, sizeof(url), "http://%s/", home ? s.stationIp : s.setupIp);
+  prepareQr(panel ? url : "WIFI:T:nopass;S:DesktopAirspace-Setup;;");
+  if (qrValid) {
+    const int side = (qrcodegen_getSize(qrModules) + 8) * 5;
+    drawQr(240 - side / 2, 196 - side / 2, 5);
+  }
+  drawCenteredText(302, panel ? url : "DesktopAirspace-Setup", accent, 2);
+  if (home) {
+    drawCenteredText(335, "TÉLÉPHONE SUR LE MÊME WI-FI", text, 2);
+    drawCenteredText(367, s.wifiSsid, muted, textWidth(s.wifiSsid, 2) <= 342 ? 2 : 1);
+  } else {
+    char remaining[40];
+    snprintf(remaining, sizeof(remaining), "WI-FI RADAR  %u:%02u", s.setupSecondsRemaining / 60, s.setupSecondsRemaining % 60);
+    if (panel && s.savedWifiAvailable && !s.wifiConnecting) {
+      drawCenteredText(335, remaining, muted, 1);
+      drawCenteredText(377, "RÉESSAYER MAISON", text, 2);
+    } else {
+      drawCenteredText(335, s.wifiConnecting ? "CONNEXION AU WI-FI MAISON..." :
+                     panel ? "ATTENDEZ LE PORTAIL OU SCANNEZ CE CODE" : "RESTEZ CONNECTÉ SANS INTERNET", text, 1);
+      drawCenteredText(365, remaining, muted, 2);
+    }
+  }
+  drawCenteredText(431, home ? "CHANGER WI-FI" : "ARRÊTER", muted, 2);
+}
+
 void drawSetupPage() {
   // Use readable fixed colors even if the user's radar palette is very dim.
   const uint16_t bg = rgb565(3, 16, 20);
@@ -1709,6 +1805,10 @@ void drawSetupPage() {
     for (int x = 0; x < kWidth; ++x) putPixel(x, y, bg);
   }
   drawCircleAlpha(240, 240, 234, accent, 150);
+  if (displayState().initialSetup) {
+    drawInitialSetup(text, accent, muted);
+    return;
+  }
   drawCenteredText(48, "SETUP", accent, 3);
   char connection[80] = {};
   if (displayState().wifiConnected) {
@@ -1923,7 +2023,7 @@ void drawFrame() {
     h=hashBytes(h,&displayState().brightness,sizeof(displayState().brightness));
     const uint32_t age=micro_radar::flight::positionAge(displayState().followedFlight,millis());
     if(!idle)h=hashBytes(h,&age,sizeof(age));
-    if(idle){const uint32_t tick=millis()/100;h=hashBytes(h,&tick,sizeof(tick));h=hashBytes(h,displayState().flightSetupUrl,strlen(displayState().flightSetupUrl));}
+    if(idle){const uint32_t tick=millis()/100;h=hashBytes(h,&tick,sizeof(tick));}
     applyBacklightBrightness(displayState().brightness);
     if (!flight_cache_valid || flight_cache_hash!=h || globeChanged) {
       drawFlightPage();
@@ -1939,6 +2039,8 @@ void drawFrame() {
   if (flight_cache_valid) { flight_cache_valid=false; static_cache_valid=false; resetFlightGlobe();flight_idle_active=false; }
   if (displayState().setupOpen) {
     uint32_t h = 2166136261UL;
+    h = hashBytes(h, &displayState().initialSetup, sizeof(displayState().initialSetup));
+    h = hashBytes(h, &displayState().setupPhoneConnected, sizeof(displayState().setupPhoneConnected));
     h = hashBytes(h, &displayState().setupActive, sizeof(displayState().setupActive));
     h = hashBytes(h, &displayState().setupSecondsRemaining, sizeof(displayState().setupSecondsRemaining));
     h = hashBytes(h, &displayState().setupApReady, sizeof(displayState().setupApReady));
@@ -2275,6 +2377,7 @@ void drawFrame() {
 }  // namespace
 
 const char* microRadarSmokeRendererRevision() { return kRendererRevision; }
+bool flightReliefLoaded() {return flight_atlas.relief!=nullptr;}
 bool microRadarSmokeAtlasReady() { return flight_atlas.ready(); }
 uint32_t microRadarSmokeGlobePreviewMicros() { return flight_globe_preview_us; }
 uint32_t microRadarSmokeIdleFrames() { return flight_idle_frames; }
@@ -2285,12 +2388,23 @@ bool microRadarSmokeLoadAtlas() {
   if(flight_atlas.ready())return true;
   // Immutable PSRAM texture: no filesystem access or allocation during zoom.
   File atlasFile=LittleFS.open(micro_radar::flight::kAtlasPath,"r");
-  if(atlasFile && atlasFile.size()==micro_radar::flight::kAtlasBytes) {
-    auto* bytes=static_cast<uint8_t*>(heap_caps_malloc(micro_radar::flight::kAtlasBytes,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT));
-    if(bytes && (atlasFile.read(bytes,micro_radar::flight::kAtlasBytes)!=micro_radar::flight::kAtlasBytes || !flight_atlas.open(bytes,micro_radar::flight::kAtlasBytes,[](){vTaskDelay(1);}))) {heap_caps_free(bytes);bytes=nullptr;}
+  const size_t atlasLength=atlasFile.size();
+  if(atlasFile && micro_radar::flight::atlasSize(atlasLength)) {
+    auto* bytes=static_cast<uint8_t*>(heap_caps_malloc(atlasLength,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT));
+    if(bytes && (atlasFile.read(bytes,atlasLength)!=atlasLength || !flight_atlas.open(bytes,atlasLength,[](){vTaskDelay(1);}))) {heap_caps_free(bytes);bytes=nullptr;}
     Serial.printf("Natural atlas: %s\n",flight_atlas.ready()?"loaded in PSRAM":"fallback");
   }
   atlasFile.close();
+  if(flight_atlas.ready() && LittleFS.exists(micro_radar::flight::kReliefPath)) {
+    File relief=LittleFS.open(micro_radar::flight::kReliefPath,"r");
+    const size_t size=micro_radar::flight::kReliefBytes;
+    if(relief && relief.size()==size) {
+      auto* layer=static_cast<uint8_t*>(heap_caps_malloc(size,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT));
+      if(layer && relief.read(layer,size)==size && micro_radar::flight::validRelief(layer,size,[](){vTaskDelay(1);}))
+        flight_atlas.relief=layer+16;
+      else heap_caps_free(layer);
+    }
+  }
   return flight_atlas.ready();
 }
 
@@ -2332,7 +2446,24 @@ bool microRadarSmokeBegin() {
   Serial.println("Initialize ST7701 command interface");
   initBacklight();
   init3WireSpi();
+#ifdef BOARD_WAVESHARE_S3_TOUCH_LCD_28C
+  // TCA9554 bits 0..3 drive LCD reset, touch reset, LCD CS and SD CS. GPIO42 is SD MISO.
+  if (!Wire.begin(15, 7)) return false;
+  pinMode(16, OUTPUT);
+  digitalWrite(16, LOW);
+  if (!writeExpander(1, 0x0c) || !writeExpander(3, 0x70)) return false;
+  delay(10);
+  if (!writeExpander(1, 0x0f)) return false;
+  delay(200);
+  pinMode(16, INPUT_PULLUP);
+  if (!writeExpander(1, 0x0b)) return false;
+  delay(10);
+#endif
   initSt7701();
+#ifdef BOARD_WAVESHARE_S3_TOUCH_LCD_28C
+  if (!writeExpander(1, 0x0f)) return false;
+  Serial.println("Waveshare 2.8C TCA9554 ready");
+#endif
 
   Serial.println("Initialize RGB panel");
   if (!initRgbPanel()) {

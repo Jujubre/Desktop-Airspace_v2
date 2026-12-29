@@ -146,7 +146,6 @@ struct MicroRadarDisplayState {
   uint8_t flightView;
   uint16_t flightZoomPermille;
   micro_radar::flight::Snapshot followedFlight;
-  char flightSetupUrl[320];
   char weatherTimeZone[64];
   bool weatherLocalTime;
   bool weatherOpen;
@@ -161,6 +160,8 @@ struct MicroRadarDisplayState {
   uint8_t briefingPage;
   uint8_t briefingSelected;
   bool setupOpen;
+  bool initialSetup;
+  bool setupPhoneConnected;
   bool setupActive;
   uint16_t setupSecondsRemaining;
   bool setupApReady;
@@ -180,6 +181,7 @@ struct MicroRadarDisplayState {
 bool microRadarSmokeBegin();
 bool microRadarSmokeLoadAtlas();
 const char* microRadarSmokeRendererRevision();
+bool flightReliefLoaded();
 bool microRadarSmokeAtlasReady();
 uint32_t microRadarSmokeGlobePreviewMicros();
 uint32_t microRadarSmokeIdleFrames();

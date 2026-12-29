@@ -18,6 +18,18 @@ Old `#followSettings`, `#setup`, `#preferences` and `#diagnostics` links still s
 
 ## First configuration
 
+The phone assistant shows only the current task. On the setup hotspot, **Suivant** shows the selected network and explains that the phone will disconnect. **Modifier le réseau** returns to the form. Only **Enregistrer et connecter** sends the settings.
+
+The phone may close the sign-in window when the setup hotspot shuts down. Join the home Wi-Fi, then scan the new QR code on the radar to resume in your browser. You can also type the displayed address into Safari or Chrome.
+
+Join **DesktopAirspace-Setup** and accept the phone’s sign-in prompt. If the portal stays closed, scan the QR on the display or open http://192.168.4.1/ in your browser. The phone may close the portal when the hotspot shuts down. Join the home Wi-Fi and scan the new QR to resume.
+
+The radar shows **Étape 1 / 2** until a phone joins its hotspot. Tap **Activer Wi-Fi radar** to start a five-minute session. The first QR code joins the open network. **Étape 2 / 2** replaces it with the local setup URL when a client associates. Losing the last client restores the join code without extending the session.
+
+If the radar loses Wi-Fi, it hides the old address and retries. Reconnection and reboot both restore the current QR code until **Terminer la configuration** succeeds. **Changer Wi-Fi** allows recovery on another network.
+
+A new browser tab or a different IP has its own storage. The assistant checks the connected network and saved location before resuming. It starts with Wi-Fi if disconnected, location if unconfirmed, or the optional steps once both are confirmed.
+
 The assistant follows Wi-Fi → location → optional map key → optional Airframes key → optional flight → summary. It permits completion with neither paid service nor API key. Skipping Airframes skips flight selection. It refuses to advance past Wi-Fi without a confirmed connection to the saved network, or past location without an explicitly saved coordinate pair. Empty coordinates are not treated as zero. A phone-location button explains the manual alternative when geolocation is unavailable on a local HTTP origin.
 
 `setupCompleted` and `locationConfigured` are stored in device configuration. Fresh modules start with both false. Legacy configurations without these fields retain their values and are treated as already configured when a saved Wi-Fi exists. They open the overview and can launch the assistant voluntarily. The current step is stored in session storage without credentials; completion persists on the module. When moving from the setup hotspot to home Wi-Fi, reopen the address shown on the radar; completed Wi-Fi/location steps remain saved on the device.

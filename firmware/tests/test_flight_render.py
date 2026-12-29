@@ -18,10 +18,12 @@ def flight_render_binary(tmp_path_factory):
     return binary
 
 
-@pytest.mark.parametrize("scenario", ["map", "cockpit", "stale", "transitions", "dateline", "polar", "globe_cache", "no_coverage", "estimated", "estimate_long", "zoom", "zoom_response", "cockpit_missing", "cockpit_northamerica", "idle", "idle_local", "idle_transition"])
+@pytest.mark.parametrize("scenario", ["map", "times", "relief", "cockpit", "stale", "transitions", "dateline", "polar", "globe_cache", "no_coverage", "estimated", "estimate_long", "zoom", "zoom_response", "cockpit_missing", "cockpit_northamerica", "idle", "idle_local", "idle_transition"])
 @pytest.mark.parametrize("atlas", [False, True])
 def test_flight_render(flight_render_binary, scenario, atlas, tmp_path):
     args=[str(flight_render_binary), scenario]
     if atlas:
         args += [str(tmp_path / "preview.ppm"), str(Path(__file__).resolve().parents[2] / "assets/flight/atlas.bin")]
+        if scenario=="relief":
+            args.append(str(Path(__file__).resolve().parents[2]/"assets/flight/relief.bin"))
     subprocess.run(args, check=True)

@@ -1,5 +1,80 @@
 #include "../firmware/include/flight/WorldCoast.inc"
 #include "FlightGlobe.inc"
+#include <time.h>
+
+void drawFlightTimes(const micro_radar::flight::Snapshot& s,uint16_t ink,uint16_t muted,uint16_t accent) {
+  using namespace micro_radar::flight;
+  const uint32_t now=time(nullptr);
+  const uint32_t departure=s.departedAt?s.departedAt:s.departurePlan;
+  uint32_t arrival=s.arrivedAt?s.arrivedAt:s.arrivalEstimate;
+  const bool fresh=s.hasPosition && positionAge(s,millis())<=600 && !s.ambiguous;
+  const bool moving=fresh && s.position.hasSpeed && s.position.speedKt>=80 && s.position.speedKt<750 &&
+                    !(s.position.hasGround && s.position.onGround);
+  if(!s.arrivedAt && arrival<=now)arrival=0;
+  if(!arrival && moving && s.hasRoute && now>=1700000000) {
+    const double distance=cityDistanceKm(s.position.latitude,s.position.longitude,s.destinationLat,s.destinationLon);
+    const double seconds=distance*3600/(s.position.speedKt*1.852);
+    if(seconds>0 && seconds<86400)arrival=now+uint32_t(ceil(seconds));
+  }
+  const bool estimate=arrival && !s.arrivedAt;
+  if(!arrival)arrival=s.arrivalPlan;
+  if(!coherentArrival(departure,arrival))arrival=0;
+  uint32_t fromLocal=0,toLocal=0;
+  airportClock(s.origin,departure,fromLocal);
+  airportClock(s.destination,arrival,toLocal);
+  // The entered departure day is UTC. Compare local dates only with a known local departure.
+  const uint32_t reference=fromLocal;
+  auto airport=[&](int x,const char* code,const char* city,const char* country,uint32_t stamp,uint32_t local,const char* tag) {
+    auto center=[&](int y,const char* value,uint16_t color,int scale){
+      char shortText[64] {};
+      if(textWidth(value,scale)>180)scale=1;
+      if(textWidth(value,scale)>180){
+        size_t n=25;
+        while(n && (uint8_t(value[n])&0xc0)==0x80)--n;
+        snprintf(shortText,sizeof(shortText),"%.*s...",int(n),value);
+        value=shortText;
+      }
+      drawTextSoft(x-textWidth(value,scale)/2,y,value,color,scale);
+    };
+    center(98,code[0]?code:"---",ink,3);
+    center(131,city[0]?city:"---",ink,2);
+    center(154,country[0]?country:"---",muted,1);
+    char clock[18],utc[26];
+    airportTimeText(clock,sizeof(clock),local,reference);
+    center(181,clock,accent,3);
+    airportTimeText(clock,sizeof(clock),stamp,dateEpoch(s.target.date));
+    snprintf(utc,sizeof(utc),"%s UTC",clock);
+    center(215,utc,ink,1);
+    center(237,stamp?tag:"INDISPONIBLE",muted,1);
+    if(local && !reference){
+      const time_t date=local;
+      struct tm day {};
+      gmtime_r(&date,&day);
+      char calendar[12];
+      strftime(calendar,sizeof(calendar),"%d/%m",&day);
+      center(253,calendar,accent,1);
+    }
+  };
+  drawCenteredText(43,"HEURES LOCALES",muted,1);
+  drawCenteredText(62,s.target.number,accent,2);
+  drawCenteredText(80,"DEPART                         ARRIVEE",muted,1);
+  airport(137,s.origin,s.originCity,s.originCountry,departure,fromLocal,s.departedAt?"REEL":"PREVU");
+  airport(343,s.destination,s.destinationCity,s.destinationCountry,arrival,toLocal,s.arrivedAt?"REEL":estimate?"ESTIME":"PREVU");
+  drawCenteredText(105,"-->",accent,2);
+  fillRoundRectAlpha(84,271,312,91,16,rgb565(16,46,58),240);
+  drawCenteredText(285,"TEMPS RESTANT",muted,1);
+  char value[24]="-- H -- MIN";
+  if(s.arrivedAt)snprintf(value,sizeof(value),"ARRIVE");
+  else if(arrival>now && now>=1700000000) {
+    const unsigned minutes=(arrival-now+59)/60;
+    snprintf(value,sizeof(value),"%u H %02u MIN",minutes/60,minutes%60);
+  }
+  drawCenteredText(310,value,ink,3);
+  drawCenteredText(376,estimate && !s.arrivalEstimate?"ESTIMATION / VITESSE SOL ET DISTANCE DIRECTE":"HORAIRES SELON DONNEES DISPONIBLES",muted);
+  drawCenteredText(402,"TOUCHER POUR LA CARTE",accent);
+  drawCenteredText(426,"BACK TO RADAR",muted);
+}
+
 
 bool flight_cache_valid=false;
 uint32_t flight_cache_hash=0;
@@ -27,24 +102,34 @@ void drawFlightWorld(const micro_radar::flight::Snapshot& data,uint16_t ink,uint
   // Shade the poles of the display for the shared header/footer overlays.
   drawFlightGlobeHudShade();
   if (data.hasPosition) {
-    bool used[kFlightPlaceCount] {};
-    int occupiedX[5] {},occupiedY[5] {},occupiedWidth[5] {},placed=0;
-    for (int slot=0;slot<5;++slot) {
-      int selected=-1; double best=50000;
-      for (unsigned i=0;i<kFlightPlaceCount;++i) {
-        const auto& city=kFlightPlaces[i]; const auto point=view.project(city.latitude,city.longitude);
-        if (used[i] || point.depth<=0 || point.x<65 || point.x>415 || point.y<155 || point.y>329) continue;
-        const double d=cityDistanceKm(data.position.latitude,data.position.longitude,city.latitude,city.longitude);
-        if (d<best) { best=d; selected=i; }
-      }
-      if(selected<0)break;
-      used[selected]=true; const auto& city=kFlightPlaces[selected]; const auto point=view.project(city.latitude,city.longitude);
-      const int width=textWidth(city.name),x=max(50,min(430-width,static_cast<int>(point.x)+6)),y=point.y-4;
+    const bool detailed=flight_atlas.towns && view.zoom>=2;
+    const unsigned count=detailed ? flight_atlas.townCount : kFlightPlaceCount;
+    const int limit=view.zoom>=5 ? 9 : view.zoom>=2 ? 6 : 4;
+    const auto aircraft=view.project(data.position.latitude,data.position.longitude);
+    const auto from=view.project(data.originLat,data.originLon),to=view.project(data.destinationLat,data.destinationLon);
+    int occupiedX[9],occupiedY[9],occupiedWidth[9],placed=0;
+    for(unsigned i=0;i<count && placed<limit;++i) {
+      const auto* town=detailed ? flight_atlas.towns+23*i : nullptr;
+      const auto point=town ? view.project(atlasInt(town)*.01f,atlasInt(town+2)*.01f) :
+          view.project(kFlightPlaces[i].latitude,kFlightPlaces[i].longitude);
+      if(point.depth<=0 || point.x<62 || point.x>418 || point.y<151 || point.y>326) continue;
+      const char* name=town ? reinterpret_cast<const char*>(town+4) : kFlightPlaces[i].name;
+      const int width=textWidth(name),y=lroundf(point.y)-4;
+      const int x=lroundf(point.x)+(point.x+width+7>427 ? -width-7 : 7);
+      if(x<50 || x+width>430) continue;
+      const int left=min(x,int(point.x)),right=max(x+width,int(point.x));
+      auto covers=[&](GlobePoint p,int gap) {
+        return p.depth>0 && fabsf(p.y-y-4)<gap && p.x>=left-gap && p.x<=right+gap;
+      };
+      if(covers(aircraft,32) || (data.hasRoute && (covers(from,30)||covers(to,30))))continue;
       bool overlap=false;
-      for(int i=0;i<placed;++i) if(abs(y-occupiedY[i])<16 && x<occupiedX[i]+occupiedWidth[i]+7 && x+width+7>occupiedX[i])overlap=true;
+      for(int j=0;j<placed;++j)
+        if(abs(y-occupiedY[j])<28 && left<occupiedX[j]+occupiedWidth[j]+14 && right+14>occupiedX[j])overlap=true;
       if(overlap)continue;
-      drawFilledCircle(point.x,point.y,2,ink);fillRoundRectAlpha(x-3,y-3,width+6,14,3,rgb565(4,15,23),215);
-      drawTextSoft(x,y,city.name,ink);occupiedX[placed]=x;occupiedY[placed]=y;occupiedWidth[placed++]=width;
+      drawFilledCircle(point.x,point.y,2,ink);
+      fillRoundRectAlpha(x-3,y-3,width+6,14,3,rgb565(4,15,23),215);
+      drawTextSoft(x,y,name,ink);
+      occupiedX[placed]=left;occupiedY[placed]=y;occupiedWidth[placed++]=right-left;
     }
   }
   if (data.hasRoute) {
@@ -207,11 +292,14 @@ void drawFlightPage() {
   const auto& observed=displayState().followedFlight;
   if(idleDisplay(observed)){drawFlightIdle(observed);return;}
   const auto displayed=displayPosition(observed,millis());
-  auto data=observed;
+  // Only the display loop draws this page. Keep the 64-point trail off its stack.
+  static micro_radar::flight::Snapshot data;
+  data=observed;
   data.position=displayed.position;
   const uint16_t ink=rgb565(232,242,247), muted=rgb565(138,165,183), accent=rgb565(86,224,192);
   for (int y=0;y<kHeight;++y) for (int x=0;x<kWidth;++x)
     framebuffer[y*kWidth+x]=((x-240)*(x-240)+(y-240)*(y-240)<=238*238) ? rgb565(6,15,25) : 0;
+  if (displayState().flightView==2) {drawFlightTimes(data,ink,muted,accent);return;}
   if (!displayState().flightView) drawFlightWorld(data,ink,muted,accent,displayed.estimated);
   drawCenteredText(39,"WHERE IN THE AIR IS",muted,1);
   char title[56] {};
@@ -241,9 +329,10 @@ void drawFlightPage() {
     else snprintf(age,sizeof(age),"SIGNAL %lu MIN AGO%s",static_cast<unsigned long>(seconds/60),displayed.approximation>=2?" / UNCERTAINTY GROWING":"");
   }
   drawCenteredText(398,age,displayed.approximation>=2 ? rgb565(255,171,94) : muted);
-  drawCenteredText(410,displayState().flightView ? "SYNTHETIC HORIZON / GROUND SPEED" : displayed.estimated ? "DOTTED = ESTIMATE / RING = AGE GUIDE" : "PINCH OR +/- TO ZOOM / TAP FOR COCKPIT",muted);
+  drawCenteredText(410,displayState().flightView ? "TAP FOR FLIGHT TIMES" : displayed.estimated ? "DOTTED = ESTIMATE / RING = AGE GUIDE" : "PINCH OR +/- TO ZOOM / TAP FOR COCKPIT",muted);
   drawCenteredText(424,"BACK TO RADAR",accent,1);
   drawCenteredText(446,data.source==Source::Airframes ? "AIRFRAMES.IO / COMMUNITY FEEDERS" :
+    data.source==Source::AdsbLol ? "ADSB.LOL / ODBL" :
     data.source==Source::AvioAdsc ? "AVIOADSB / CC BY-NC 4.0" : "ADSB.FI / TAP TO CHANGE VIEW",muted,1);
   // Zoomed geography and tape edges must stay within the physical round LCD.
   for (int y=0;y<480;++y) for(int x=0;x<480;++x)

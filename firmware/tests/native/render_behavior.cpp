@@ -164,6 +164,39 @@ int main(int argc, char** argv) {
       drawFrame();
     }
     assert(scene_redraws - start <= 15);
+  } else if (scenario == "guided_setup") {
+    display_state.setupOpen = display_state.initialSetup = true;
+    display_state.wifiConnected = false;
+    drawFrame();
+    const auto start = hostScreen;
+    display_state.setupActive = display_state.setupApReady = true;
+    display_state.setupSecondsRemaining = 120;
+    strcpy(display_state.setupIp, "192.168.4.1");
+    drawFrame();
+    assert(qrValid && !strcmp(qrPayload, "WIFI:T:nopass;S:DesktopAirspace-Setup;;"));
+    const auto join = hostScreen;
+    display_state.setupPhoneConnected = true;
+    drawFrame();
+    assert(hostScreen != join && qrValid && !strcmp(qrPayload, "http://192.168.4.1/"));
+    display_state.setupPhoneConnected = false;
+    drawFrame();
+    assert(hostScreen == join);
+    display_state.setupActive = display_state.setupApReady = false;
+    display_state.wifiConnected = true;
+    strcpy(display_state.stationIp, "0.0.0.0");
+    drawFrame();
+    assert(hostScreen == start);
+    strcpy(display_state.stationIp, "192.168.1.90");
+    drawFrame();
+    assert(qrValid && !strcmp(qrPayload, "http://192.168.1.90/"));
+    const auto connected = hostScreen;
+    display_state.wifiConnected = false;
+    drawFrame();
+    assert(hostScreen == start);
+    display_state.wifiConnected = true;
+    strcpy(display_state.stationIp, "192.168.1.91");
+    drawFrame();
+    assert(hostScreen != connected && qrValid && !strcmp(qrPayload, "http://192.168.1.91/"));
   } else if (scenario == "setup_feedback") {
     display_state.setupOpen = true;
     display_state.setupActive = false;

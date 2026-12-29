@@ -16,7 +16,11 @@ def main():
     if url.scheme!='http' or url.username or url.password or url.query or url.fragment or url.path not in ('','/'):
         parser.error('Use the local HTTP address of the radar')
     data=args.atlas.read_bytes()
-    if len(data)!=524816 or data[:8]!=b'MRATLAS1' or struct.unpack('<HH',data[8:12])!=(1024,512) or struct.unpack('<I',data[12:16])[0]!=zlib.crc32(data[16:]):
+    valid=(len(data)==524816 and data[:8]==b'MRATLAS1') or (524828<=len(data)<=800000 and data[:8]==b'MRATLAS2')
+    hd=655900<=len(data)<=850000 and data[:8]==b'MRATLAS3'
+    relief=len(data)==451600 and data[:8]==b'MRRELIEF'
+    dimensions=(2688,1344) if relief else (2048,1024) if hd else (1024,512)
+    if not (valid or hd or relief) or struct.unpack('<HH',data[8:12])!=dimensions or struct.unpack('<I',data[12:16])[0]!=zlib.crc32(data[16:]):
         parser.error('Invalid atlas file')
     request=urllib.request.Request(f'http://{url.netloc}/api/flight/atlas',data=data,headers={'Content-Type':'application/octet-stream'},method='POST')
     with urllib.request.urlopen(request,timeout=120) as response:

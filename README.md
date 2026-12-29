@@ -20,7 +20,9 @@ A new module opens a first-run assistant: Wi-Fi → confirmed installation locat
 
 ## Hardware
 
-Required:
+The default PlatformIO target is the [Waveshare ESP32-S3-Touch-LCD-2.8C](https://www.waveshare.com/wiki/ESP32-S3-Touch-LCD-2.8C) (N16R8). It uses the TCA9554 for LCD selection and touch reset. The firmware keeps the existing 8 MB partition layout on the 16 MB chip.
+
+The Spotpear 2.8D target uses this board:
 
 - [ESP32-S3 LCD Driver Board / 2.8 captive touchscreen](https://he.aliexpress.com/item/1005007354066395.html)
 
@@ -33,6 +35,22 @@ Optional:
 - **3D print a table mount.** Due to the [original model's](https://makerworld.com/en/models/2872376-esp32-plane-radar-live-ads-b-on-a-round-display#profileId-3207083) license, I cannot redistribute the modified version I created for the display used in this project. You can either modify the original model yourself or, even better, contribute a brand-new enclosure design to the project.
 
 ## Install Firmware
+
+### Waveshare 2.8C (default)
+
+Connect the board by USB and run this command from the project root with PlatformIO installed:
+
+```bash
+pio run -t upload
+```
+
+PlatformIO detects the port automatically. If several boards are connected, use `pio device list` and add `--upload-port <port>`. Back up other firmware before the first flash because this command writes the project partition table.
+
+For an OTA update on an existing Waveshare installation, run `pio run` and select `.pio/build/waveshare_s3_touch_lcd_28c/firmware.bin` in the local panel. The web installer and `releases/firmware.bin` target Spotpear only.
+
+### Spotpear 2.8D
+
+To flash from source, run `pio run -e spotpear_s3_touch_lcd_28d -t upload --upload-port <port>`.
 
 Download the latest firmware binary:
 
@@ -72,13 +90,12 @@ The screen should boot into Desktop Airspace.
 
 ## First Setup
 
-1. Power on the radar. Open its Setup screen (swipe down from the radar) and start Wi-Fi setup there.
-2. Connect your phone to the **DesktopAirspace-Setup** hotspot, then open **http://192.168.4.1**.
-3. Follow the first-run assistant to connect a 2.4 GHz Wi-Fi network and confirm the installation location.
-4. After the radar connects, rejoin that Wi-Fi on your phone and open the address shown on the radar.
-5. Continue with the optional Geoapify map key and Airframes flight tracking, or skip them and finish. Both key guides are included in the panel.
+1. Tap **Activer Wi-Fi radar**. Scan the first QR code to join **DesktopAirspace-Setup**. Accept the phone’s option to stay connected without internet.
+2. As soon as a phone joins, the radar displays the setup page QR code. Scan it or open **http://192.168.4.1/**. Choose the home 2.4 GHz Wi-Fi, tap **Suivant**, then **Enregistrer et connecter** to confirm the network change.
+3. The phone may close the sign-in window when the setup hotspot shuts down. Join the home Wi-Fi, then scan the new QR code on the radar to resume in your browser. You can also type the displayed address into Safari or Chrome.
+4. Select **Terminer la configuration** to return to the radar.
 
-The setup hotspot must be started on the radar; it does not open automatically after disconnection. Existing configured devices open **Accueil**, where the assistant can be relaunched. Full instructions: [phone setup](docs/phone-setup.md).
+If the phone leaves before the radar connects at home, the first QR code returns. The open hotspot expires after five minutes. Tap the screen to start another session. The radar retries saved credentials after a restart or network outage and displays its current local URL until setup is complete. Existing configured devices keep their normal Setup menu. See [phone setup](docs/phone-setup.md).
 
 ### Follow a flight: Where in the Air is...?
 
@@ -109,8 +126,8 @@ To enable it:
 ## Use
 
 - Swipe down from the upper part of the screen to open **Setup** (also available from aircraft details).
-- The hotspot is off at boot, including first boot and failed saved Wi-Fi connections. Tap **Start setup Wi-Fi** on the radar screen to open **DesktopAirspace-Setup**, then configure Wi-Fi, location, or preferences from your phone. A countdown shows the remaining session time.
-- The hotspot closes as soon as Wi-Fi connects, or five minutes after activation, even if a phone is still using it. Only another tap on the radar can reopen it. Tap **Stop setup Wi-Fi** to close it early. **Retry saved Wi-Fi** tries the saved connection without opening a hotspot. **Back** returns to the radar while an already activated session keeps its original deadline.
+- The hotspot is off at boot, including first boot and failed saved Wi-Fi connections. After initial setup, tap **Start setup Wi-Fi** on the radar screen to open **DesktopAirspace-Setup**, then configure Wi-Fi, location, or preferences from your phone. A countdown shows the remaining session time.
+- At first setup, the hotspot can stay open for up to six seconds after Wi-Fi connects to deliver the new address. All sessions end within five minutes of activation. Only another tap on the radar can reopen it. Tap **Stop setup Wi-Fi** to close it early. **Retry saved Wi-Fi** tries the saved connection without opening a hotspot. **Back** returns to the radar while an already activated session keeps its original deadline.
 - The web panel and preference exports never return saved Wi-Fi passwords, Geoapify keys or admin password hashes. The Geoapify field is masked and stays blank; **Save API key** replaces it, leaving it blank preserves the saved key, and **Remove saved Geoapify key** explicitly clears it. Preference backups omit credentials; importing one preserves existing device credentials, while a different device needs them entered again.
 - Pinch with **two fingers** on the radar: spread to zoom in, bring them together to zoom out. A **ZOOM … NM/KM** indicator previews the chosen range. The range changes only after both fingers lift, in 5 NM steps between 5 and 320 NM; it is saved once per completed gesture. A third contact, a palm or interrupted contact tracking cancels the zoom. Multitouch does not activate aircraft or page controls.
 - The cached map is immediately rescaled to match the new aircraft/ring scale while the replacement map downloads. Newly uncovered areas stay blank until that image arrives. The new map is decoded separately, keeping the displayed image stable during loading.

@@ -25,7 +25,7 @@ def setup_binary(tmp_path_factory):
 
 
 @pytest.mark.parametrize("scenario", [
-    "first_boot", "missing_network", "bad_password", "connection_loss",
+    "first_boot", "guided_setup", "handoff_timeout", "handoff_loss", "handoff_no_phone", "unfinished_reboot", "missing_network", "bad_password", "connection_loss",
     "manual_setup", "hotspot_failure", "clock_wrap", "hotspot_timeout",
     "failed_join_timeout", "manual_stop", "gestures",
 ])

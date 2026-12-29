@@ -1,12 +1,17 @@
 #include "network/WifiSetup.h"
 
 #include <WiFi.h>
+#include <AsyncUDP.h>
+#include "network/PortalDns.h"
 
 namespace micro_radar {
 
-void WifiSetup::begin(const String& ssid, const String& password) {
+static AsyncUDP portalDns;
+
+void WifiSetup::begin(const String& ssid, const String& password, bool setupCompleted) {
   ssid_ = ssid;
   password_ = password;
+  setupCompleted_ = setupCompleted;
   WiFi.persistent(false);
   WiFi.mode(WIFI_OFF);
   delay(150);
@@ -17,12 +22,23 @@ void WifiSetup::begin(const String& ssid, const String& password) {
 void WifiSetup::startAccessPoint() {
   if (!setupActive_) return;
   lastApAttemptMs_ = millis();
-  apReady_ = WiFi.softAP(kSsid);
+  const IPAddress ip(192,168,4,1);
+  apReady_ = WiFi.softAPConfig(ip, ip, IPAddress(255,255,255,0), IPAddress(192,168,4,2), ip)
+             && WiFi.softAP(kSsid);
+  if (apReady_) {
+    portalDns.onPacket([ip](AsyncUDPPacket& packet) {
+      uint8_t reply[288];
+      const uint8_t address[] = {ip[0], ip[1], ip[2], ip[3]};
+      const size_t length = portalReply(packet.data(), packet.length(), address, reply);
+      if (length) packet.write(reply, length);
+    });
+    if (!portalDns.listen(ip, 53)) Serial.println("Setup DNS failed");
+  }
   Serial.printf("Setup AP %s: %s, IP: %s\n", kSsid, apReady_ ? "started" : "failed", WiFi.softAPIP().toString().c_str());
 }
 
 void WifiSetup::startSetup() {
-  wasConnected_ = connectedEvent_ = false;
+  wasConnected_ = closeRequested_ = false;
   setupActive_ = true;
   menuRequested_ = true;
   stationAttemptActive_ = false;
@@ -38,6 +54,7 @@ void WifiSetup::startSetup() {
 
 void WifiSetup::closeAccessPoint() {
   setupActive_ = apReady_ = false;
+  portalDns.close();
   WiFi.softAPdisconnect(true);
   WiFi.mode(WIFI_STA);
   Serial.println("Setup AP closed");
@@ -55,7 +72,7 @@ uint16_t WifiSetup::secondsRemaining(uint32_t now) const {
 
 void WifiSetup::retrySavedNetwork() {
   menuRequested_ = true;
-  wasConnected_ = connectedEvent_ = false;
+  wasConnected_ = closeRequested_ = false;
   stationAttemptActive_ = hasSavedNetwork();
   offlineMenuShown_ = false;
   WiFi.setAutoReconnect(false);
@@ -71,7 +88,12 @@ void WifiSetup::retrySavedNetwork() {
   Serial.println("Wi-Fi station starting: " + ssid_);
 }
 
-void WifiSetup::updateCredentials(const String& ssid, const String& password) {
+void WifiSetup::updateCredentials(const String& ssid, const String& password, bool setupCompleted) {
+  if (setupCompleted != setupCompleted_) {
+    setupCompleted_ = setupCompleted;
+    menuRequested_ = !setupCompleted;
+    closeRequested_ = setupCompleted;
+  }
   if (ssid_ == ssid && password_ == password) return;
   ssid_ = ssid;
   password_ = password;
@@ -87,17 +109,22 @@ void WifiSetup::tick(uint32_t now) {
     return;
   }
   if (setupActive_ && !apReady_ && now - lastApAttemptMs_ >= 5000) startAccessPoint();
-  if (WiFi.status() == WL_CONNECTED) {
-    if (setupActive_) closeAccessPoint();
+  if (stationAttemptActive_ && WiFi.status() == WL_CONNECTED && uint32_t(WiFi.localIP()) != 0) {
     if (!wasConnected_) {
-      connectedEvent_ = true;
+      // Let the phone fetch the home IP before the setup network disappears.
+      handoffStartedMs_ = now;
+      if (setupActive_ && (setupCompleted_ || !phoneConnected())) closeAccessPoint();
+      closeRequested_ = setupCompleted_;
+      if (!setupCompleted_) menuRequested_ = true;
       Serial.printf("Wi-Fi connected: IP=%s\n", WiFi.localIP().toString().c_str());
     }
+    if (setupActive_ && (setupCompleted_ || now - handoffStartedMs_ >= kHandoffMs)) closeAccessPoint();
     wasConnected_ = true;
     lastConnectedMs_ = now;
     offlineMenuShown_ = false;
     return;
   }
+  if (wasConnected_ && setupActive_) closeAccessPoint();
   wasConnected_ = false;
   if (stationAttemptActive_ && !offlineMenuShown_ && now - lastConnectedMs_ >= 30000) {
     menuRequested_ = offlineMenuShown_ = true;
@@ -109,16 +136,20 @@ void WifiSetup::tick(uint32_t now) {
   }
 }
 
+bool WifiSetup::phoneConnected() const {
+  return apReady_ && WiFi.softAPgetStationNum() > 0;
+}
+
 bool WifiSetup::takeMenuRequest() {
   const bool requested = menuRequested_;
   menuRequested_ = false;
   return requested;
 }
 
-bool WifiSetup::takeConnectedEvent() {
-  const bool connected = connectedEvent_;
-  connectedEvent_ = false;
-  return connected;
+bool WifiSetup::takeCloseRequest() {
+  const bool requested = closeRequested_;
+  closeRequested_ = false;
+  return requested;
 }
 
 }  // namespace micro_radar

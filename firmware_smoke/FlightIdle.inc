@@ -12,7 +12,7 @@ void prepareIdleProjection() {
   const micro_radar::flight::GlobeView view(20,0,1);
   for(int gy=0;gy<kIdleCells;++gy)for(int gx=0;gx<kIdleCells;++gx) {
     auto* cell=scene_build_framebuffer+(gy*kIdleCells+gx)*3;
-    const float nx=(gx*kIdleStep+1-240)/222.f,ny=(240-gy*kIdleStep-1)/222.f;
+    const float nx=(gx*kIdleStep+1-240)/237.f,ny=(240-gy*kIdleStep-1)/237.f;
     const float squared=nx*nx+ny*ny;
     cell[2]=0;if(squared>1)continue;
     const auto world=view.surface(nx,ny);
@@ -61,26 +61,10 @@ void drawIdleEarth(uint32_t now) {
       framebuffer[(gy*2+row)*480+gx*2+col]=pixel;
     }
   }
-  drawCircleAlpha(240,240,223,rgb565(83,198,230),130);
-  drawCircleAlpha(240,240,225,rgb565(74,183,219),55);
+  drawCircleAlpha(240,240,237,rgb565(83,198,230),130);
+  drawCircleAlpha(240,240,238,rgb565(74,183,219),55);
 }
 
-constexpr int kIdleQrVersion=13;
-uint8_t flight_idle_qr[qrcodegen_BUFFER_LEN_FOR_VERSION(kIdleQrVersion)] {};
-char flight_idle_qr_url[320] {};
-bool flight_idle_qr_valid=false;
-struct IdleQrRect { int x,y,side,module; };
-IdleQrRect idleQrRect() {
-  const int modules=qrcodegen_getSize(flight_idle_qr);
-  const int module=modules<=33?4:3,side=(modules+8)*module;
-  return {240-side/2,305-side/2,side,module};
-}
-void prepareIdleQr(const char* url) {
-  if(!strcmp(url,flight_idle_qr_url))return;
-  snprintf(flight_idle_qr_url,sizeof(flight_idle_qr_url),"%s",url);
-  uint8_t scratch[qrcodegen_BUFFER_LEN_FOR_VERSION(kIdleQrVersion)] {};
-  flight_idle_qr_valid=url[0]&&qrcodegen_encodeText(url,scratch,flight_idle_qr,qrcodegen_Ecc_MEDIUM,1,kIdleQrVersion,qrcodegen_Mask_AUTO,true);
-}
 void drawFlightIdle(const micro_radar::flight::Snapshot& data) {
   const uint32_t started=micros();
   drawIdleEarth(millis());drawFlightGlobeHudShade();
@@ -89,21 +73,8 @@ void drawFlightIdle(const micro_radar::flight::Snapshot& data) {
   char title[56] {};snprintf(title,sizeof(title),"%s?",data.target.name[0]?data.target.name:"Phil");
   int scale=3;while(scale>1&&textWidth(title,scale)>300)--scale;
   drawCenteredText(58,title,ink,scale);
-  drawCenteredText(103,"SET YOUR NEXT FLIGHT",accent);
-  prepareIdleQr(displayState().flightSetupUrl);
-  if(flight_idle_qr_valid) {
-    const auto rect=idleQrRect();
-    fillRect(rect.x,rect.y,rect.side,rect.side,0xffff);
-    const int modules=qrcodegen_getSize(flight_idle_qr);
-    for(int y=0;y<modules;++y)for(int x=0;x<modules;++x)
-      if(qrcodegen_getModule(flight_idle_qr,x,y))fillRect(rect.x+(x+4)*rect.module,rect.y+(y+4)*rect.module,rect.module,rect.module,0);
-    drawCenteredText(max(410,rect.y+rect.side+8),"SCAN TO CONFIGURE",ink);
-    if(!strncmp(displayState().flightSetupUrl,"http://",7))drawCenteredText(431,"PHONE ON SAME WI-FI",muted);
-  }else {
-    drawCenteredText(305,"CONNECT TO WI-FI",ink);
-    drawCenteredText(326,"SWIPE DOWN FOR SETUP",muted);
-  }
-  drawCenteredText(449,"BACK TO RADAR",accent);
+  drawCenteredText(369,"En attente du prochain vol",ink,2);
+  drawCenteredText(427,"BACK TO RADAR",accent,1);
   for(int y=0;y<480;++y)for(int x=0;x<480;++x)
     if((x-240)*(x-240)+(y-240)*(y-240)>238*238)framebuffer[y*480+x]=0;
   ++flight_idle_frames;flight_idle_render_us=micros()-started;

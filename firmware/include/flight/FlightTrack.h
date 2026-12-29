@@ -20,7 +20,7 @@ struct Target {
   char date[11] {}; // UTC departure day, not a provider-confirmed flight instance.
 };
 enum class Phase : uint8_t { Disabled, ClockWaiting, Scheduled, Waiting, NoPosition, Live, Ground, Stale, Ambiguous, Error, Expired, Arrived };
-enum class Source : uint8_t { AdsbFi, AvioAdsc, Airframes };
+enum class Source : uint8_t { AdsbFi, AvioAdsc, Airframes, AdsbLol };
 struct Position {
   double latitude {}, longitude {};
   double trackDeg {}, speedKt {};
@@ -36,7 +36,12 @@ struct Snapshot {
   char callsign[9] {}, hex[7] {};
   char commercialFlight[9] {};
   Source source {Source::AdsbFi};
+  int16_t adsbFiHttpStatus {};
+  uint32_t adsbFiCheckedAt {};
+  int16_t fallbackHttpStatus {};
+  uint32_t fallbackCheckedAt {};
   char origin[4] {}, destination[4] {};
+  char originCity[48] {},destinationCity[48] {},originCountry[56] {},destinationCountry[56] {};
   double originLat {}, originLon {}, destinationLat {}, destinationLon {};
   bool hasRoute {}, hasPosition {}, ambiguous {}, failed {};
   bool noPositionReported {};
@@ -46,6 +51,7 @@ struct Snapshot {
   uint32_t airframesCheckedAt {}, airframesNextAt {};
   uint64_t airframesFlightId {};
   uint32_t lastReportEpoch {};
+  uint32_t departedAt {}, departurePlan {}, arrivalPlan {}, arrivalEstimate {};
   uint32_t arrivedAt {}, arrivalCheckedAt {};
   int16_t arrivalHttpStatus {};
   bool airborneSeen {}, stoppedOnGround {};
@@ -173,6 +179,7 @@ inline uint32_t lastAltitudeAge(const Snapshot& data,uint32_t now) {
   return elapsed>UINT32_MAX-data.lastAltitudeAgeSec ? UINT32_MAX : elapsed+data.lastAltitudeAgeSec;
 }
 inline const char* sourceUrl(Source source) {
+  if (source==Source::AdsbLol) return "https://adsb.lol/";
   return source==Source::Airframes ? "https://airframes.io/" : source==Source::AvioAdsc ? "https://avioadsb.org/" : "https://adsb.fi/";
 }
 inline Phase phase(const Snapshot& data,uint32_t epoch,uint32_t now) {

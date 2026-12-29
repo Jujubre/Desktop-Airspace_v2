@@ -18,6 +18,7 @@ For bigger changes, like a new data provider, display driver changes, or major U
 If you can, run:
 
 ```bash
+pio run -e waveshare_s3_touch_lcd_28c
 pio run -e spotpear_s3_touch_lcd_28d
 python -m pytest firmware/tests tools/tests
 ```

@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="fr">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'self'; base-uri 'none'; form-action 'none'">
+<title>Position du radar · Desktop Airspace</title>
+<style>
+:root{font:17px/1.5 system-ui;color:#e4f0eb;background:#0b1318;color-scheme:dark}
+main{max-width:28rem;margin:10vh auto;padding:0 16px}
+h1{line-height:1.15;letter-spacing:-.04em;font-size:1.8rem}
+strong{color:#a2ebc8;overflow-wrap:anywhere}
+button{font:inherit;font-weight:700;background:#a2ebc8;color:#103326;padding:14px;width:100%;border:none;border-radius:10px;margin:10px 0}
+button:disabled{opacity:.55}
+small{color:#b6ccc4}
+</style>
+<main>
+<strong>Desktop Airspace</strong>
+<h1>Partager ma position</h1>
+<p id="info" role="status">Ouvrez cette page depuis votre radar.</p>
+<button id="locate" disabled>Autoriser la localisation</button>
+<small>Seul l’onglet du radar indiqué reçoit les coordonnées. Vous les vérifierez avant de les enregistrer.</small>
+</main>
+<script src="./position.js"></script>
+</html>

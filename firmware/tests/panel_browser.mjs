@@ -17,7 +17,7 @@ const passed=[];
 async function fixture(fresh=false,width=390){
   const context=await browser.newContext({viewport:{width,height:844},locale:'fr-FR'});
   const page=await context.newPage(),calls=[],errors=[];
-  const state={wifiConnected:!fresh,wifiSsid:fresh?'':'Home',connectedSsid:fresh?'':'Home',setupCompleted:!fresh,
+  const state={setupApActive:fresh,setupIp:fresh?"192.168.4.1":"",wifiConnected:!fresh,wifiSsid:fresh?'':'Home',connectedSsid:fresh?'':'Home',setupCompleted:!fresh,
     locationConfigured:!fresh,homeLat:48.85,homeLon:2.35,locationName:fresh?'':'Maison',timeZone:'Europe/Paris',
     geoapifyKeyConfigured:false,airframesKeyConfigured:false,followEnabled:false,followAutoSwitch:true,followName:'Phil',
     followFlight:'AC870',followDate:'2026-12-21',followCallsign:'',rangeNm:20,mapStyle:'dark_matter',mapBrightness:100,
@@ -91,12 +91,99 @@ try{
     assert.deepEqual(f.errors,[]);passed.push('legacy deep link, prerequisite lock, key save, flight save, key removal');await f.context.close();
   }
   {
+    const f=await fixture(true),{page,context}=f;
+    const local='http://192.168.1.42';
+    if(!process.env.AIRSPACE_LIVE_LOCATION){
+      const files=resolve(root,'tools/phone-location');
+      await context.route('https://pbouffaut.github.io/airspace-position/',r=>r.fulfill({path:resolve(files,'index.html')}));
+      await context.route('https://pbouffaut.github.io/airspace-position/position.js',r=>r.fulfill({path:resolve(files,'position.js')}));
+    }
+    await context.route(local+'/',r=>r.fulfill({contentType:'text/html; charset=utf-8',body:html}));
+    await context.grantPermissions(['geolocation'],{origin:'https://pbouffaut.github.io'});
+    await context.setGeolocation({latitude:45.5017,longitude:-73.5673});
+    Object.assign(f.state,{wifiConnected:true,wifiSsid:'Home',connectedSsid:'Home',setupApActive:false});
+    await page.goto(local);
+    await page.waitForFunction(()=>wizardStep===1);
+    const opened=page.waitForEvent('popup',{timeout:6000});
+    await page.getByRole('button',{name:'Partager ma position'}).click();
+    const popup=await opened;
+    await popup.locator('#locate').click({timeout:5000});
+    await page.waitForFunction(()=>lat.value==='45.501700',{},{timeout:6000});
+    assert.equal(await page.locator('#lon').inputValue(),'-73.567300');
+    assert(!f.state.locationConfigured && !f.calls.length);
+    assert.deepEqual(f.errors,[]);passed.push('HTTPS location return without automatic save');await context.close();
+  }
+  {
     const f=await fixture(true),{page}=f;
     await page.waitForFunction(()=>wizardActive);await expectDisabled(page,'#wizardNext');
+    await page.evaluate(()=>wizardStorage(5));
+    await page.reload();await page.waitForFunction(()=>wizardActive&&wizardStep===0);
+    assert.equal(await page.locator('#wizardProgress').count(),0);
+    assert.equal(await page.locator('.page>section:visible').count(),1);
+    assert(!await page.locator('#wizardFooter').isVisible());
     await page.screenshot({path:resolve(output,'assistant-mobile.png'),fullPage:true});
     await page.locator('#ssid').fill('Home');await page.locator('#password').fill('test-only-password');
-    await page.locator('#wifiSettings button').last().click();await page.waitForFunction(()=>!wizardNext.disabled);
-    await page.locator('#wizardNext').click();assert(await page.locator('#locationSettings').isVisible());await expectDisabled(page,'#wizardNext');
+    await page.locator('#wifiNext').click();
+    assert(await page.locator('#wifiHandoff').isVisible());
+    assert(!await page.locator('#wifiSettings').isVisible());
+    assert.match(await page.locator('#handoffHint').innerText(),/va se couper/);
+    assert.equal(f.calls.length,0);
+    await page.screenshot({path:resolve(output,'warning-mobile.png'),fullPage:true});
+    await page.locator('#editWifi').click();assert.equal(f.calls.length,0);
+    await page.locator('#wifiNext').click();
+    await page.locator('#confirmWifi').click();
+    await page.waitForFunction(()=>!wizardNext.disabled);
+    assert.equal(f.calls.length,1);
+    assert(!await page.locator('#radarLink').isVisible());
+    assert.match(await page.locator('#qrHelp').innerText(),/nouveau QR code/);
+    await page.screenshot({path:resolve(output,'handoff-mobile.png'),fullPage:true});
+    f.state.stationIp='192.168.4.1';await refresh(f);
+    assert(!await page.locator('#radarLink').isVisible());
+    f.state.stationIp='192.168.1.42';f.state.connectedSsid='Other';await refresh(f);
+    assert(!await page.locator('#radarLink').isVisible());
+    f.state.connectedSsid='Home';
+    await page.locator('#homeAddress').filter({hasText:'http://192.168.1.42/'}).waitFor({timeout:3200});
+    assert(!await page.locator('#radarLink').isVisible());
+    assert.equal(await page.locator('#homeAddress').getAttribute('href'),'http://192.168.1.42/');
+    assert.equal(await page.locator('#homeAddress').getAttribute('target'),'_blank');
+    f.control.offline=true;await refresh(f);
+    assert(await page.locator('#homeAddress').isVisible());await noOverflow(page);
+    await page.screenshot({path:resolve(output,'continue-mobile.png'),fullPage:true});
+    f.control.offline=false;f.state.setupApActive=false;f.state.setupIp='';
+    // The home IP opens a new origin without the hotspot tab's session storage.
+    await page.evaluate(()=>sessionStorage.clear());
+    await page.reload();await page.waitForFunction(()=>wizardActive&&wizardStep===1);
+    assert(await page.locator('#locationSettings').isVisible());await expectDisabled(page,'#wizardNext');
+    assert.equal(await page.locator('.page>section:visible').count(),1);
+    await page.screenshot({path:resolve(output,'location-mobile.png'),fullPage:true});
+    const share=page.getByRole('button',{name:'Partager ma position'});
+    await page.evaluate(()=>Object.defineProperty(window,'isSecureContext',{value:false,configurable:true}));
+    await share.click();
+    await page.locator('#coordinates').fill('91, 181');
+    assert.match(await page.locator('#locationHelp').innerText(),/Collez la latitude/);
+    for(const value of ['45.5017, -73.5673','(45.5017, −73.5673)','45,5017° N\n73,5673° O','https://maps.apple.com/?ll=45.5017%2C-73.5673']){
+      await page.locator('#coordinates').fill(value);
+      await refresh(f);
+      assert.equal(await page.locator('#lat').inputValue(),'45.5017');
+      assert.equal(await page.locator('#lon').inputValue(),'-73.5673');
+    }
+    assert.equal(await page.locator('#lat').inputValue(),'45.5017');
+    assert.equal(await page.locator('#lon').inputValue(),'-73.5673');
+    await page.locator('#lat').evaluate(el=>{
+      const data=new DataTransfer();
+      data.setData('text/plain','45° 30′ 0″ N, 73° 30′ 0″ O');
+      el.dispatchEvent(new ClipboardEvent('paste',{clipboardData:data,cancelable:true}));
+    });
+    assert.equal(await page.locator('#lat').inputValue(),'45.5');
+    assert.equal(await page.locator('#lon').inputValue(),'-73.5');
+    await page.evaluate(()=>{
+      Object.defineProperty(window,"isSecureContext",{value:true,configurable:true});
+      Object.defineProperty(navigator,'geolocation',{value:{getCurrentPosition:cb=>cb({coords:{latitude:48.8566,longitude:2.3522}})}});
+    });
+    await share.click();
+    assert.equal(await page.locator('#lat').inputValue(),'48.856600');
+    assert.equal(await page.locator('#lon').inputValue(),'2.352200');
+    assert(!f.state.locationConfigured);
     await page.locator('#lat').fill('');await page.locator('#locationSettings button').last().click();
     assert(!(await page.locator('#saveMsg').innerText()).includes('enregistré'));assert(!f.state.locationConfigured);
     await page.locator('#lat').fill('48,8566');await page.locator('#lon').fill('2.3522');await page.locator('#timezone').fill('Europe/Paris');
@@ -161,6 +248,32 @@ try{
     await page.locator('#geoapifyApiKey').fill('test-only-map-key');await page.locator('#mapKeySettings button').first().click();
     await page.waitForFunction(()=>latestStatus.geoapifyKeyConfigured&&geoapifyApiKey.value==='');await expectDisabled(page,'#mapStyle',false);
     assert.deepEqual(f.errors,[]);passed.push('failed saves and concurrent key edits preserved; independent map prerequisite');await f.context.close();
+  }
+  {
+    const f=await fixture(true,360),{page}=f;
+    await page.locator('#ssidSelect').selectOption('Home');
+    assert(!await page.locator('#ssid').isVisible());
+    await page.locator('#password').fill('test-only-password');
+    f.control.failNext=true;
+    await page.locator('#wifiNext').click();await page.locator('#confirmWifi').click();
+    await page.waitForFunction(()=>saveMsg.textContent.includes('Échec'));
+    assert(await page.locator('#wifiSettings').isVisible());
+    assert(!await page.locator('#wifiHandoff').isVisible());
+    f.control.offline=true;
+    await page.locator('#wifiNext').click();await page.locator('#confirmWifi').click();
+    await refresh(f);
+    assert(await page.locator('#wifiHandoff').isVisible());
+    assert.match(await page.locator('#qrHelp').innerText(),/nouveau QR code/);
+    assert.equal(await page.locator('#homeNetwork').innerText(),'Home');
+    assert(!await page.locator('#radarLink').isVisible());
+    assert(!await page.locator('#saveMsg').isVisible());
+    await page.locator('#handoffTitle').filter({hasText:'Scannez le nouveau QR code'}).waitFor({timeout:13000});
+    assert(!await page.locator('#radarLink').isVisible());
+    await page.screenshot({path:resolve(output,'qr-mobile.png'),fullPage:true});
+    await noOverflow(page);
+    await page.locator('#editWifi').click();
+    assert(await page.locator('#wifiSettings').isVisible());
+    assert.deepEqual(f.errors,[]);passed.push('Wi-Fi validation, immediate disconnect, persistent QR instructions and retry');await f.context.close();
   }
   {
     const f=await fixture(true),{page}=f;await page.waitForFunction(()=>wizardActive);

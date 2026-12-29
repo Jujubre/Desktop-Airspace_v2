@@ -17,6 +17,7 @@ class FlightService {
   void snapshot(flight::Snapshot* output) const;
  private:
   void publish(const flight::Snapshot& data);
+  void refreshFallback();
   void restoreSession();
   bool saveSession();
   ConfigManager* config_ {nullptr};
@@ -25,6 +26,10 @@ class FlightService {
   flight::AirframesSchedule airframes_;
   Preferences budgetStore_;
   bool budgetStoreReady_ {};
+  uint32_t fallbackNextAt_ {}, adsbFiNextAt_ {}, nextLookup_ {};
+  bool fallbackDue(uint32_t epoch) const {
+    return epoch>=nextLookup_ && (epoch>=fallbackNextAt_ || epoch>=adsbFiNextAt_);
+  }
   bool routeAttempted_ {};
   String savedSession_;
   uint32_t arrivalCheckAt_ {};

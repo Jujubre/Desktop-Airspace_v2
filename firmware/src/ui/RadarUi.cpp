@@ -393,7 +393,7 @@ void RadarUi::tick() {
       forceStateRefresh_=true;
     }
   }
-  if (wifi_ && wifi_->takeConnectedEvent() && setupOpen_) {
+  if (wifi_ && wifi_->takeCloseRequest() && setupOpen_) {
     setupOpen_ = false;
     dragConsumed_ = true;
   }
@@ -677,16 +677,12 @@ void RadarUi::tick() {
     state.flightView = flightView_;
     state.flightZoomPermille = flightZoomPermille(flightOpen_ && !flightView_ && pinch_.preview() ? pinch_.rangeNm() : flightZoomRange_);
     state.followedFlight = followed;
-    state.flightSetupUrl[0]=0;
-    if(remote_)remote_->copyPhoneLink(state.flightSetupUrl,sizeof(state.flightSetupUrl));
-    if(!state.flightSetupUrl[0]) {
-      if(WiFi.status()==WL_CONNECTED)snprintf(state.flightSetupUrl,sizeof(state.flightSetupUrl),"http://%s/#followSettings",WiFi.localIP().toString().c_str());
-      else if(wifi_ && wifi_->apReady())snprintf(state.flightSetupUrl,sizeof(state.flightSetupUrl),"http://%s/#followSettings",WiFi.softAPIP().toString().c_str());
-    }
     state.weatherView = weatherView_;
     state.weatherPage = weatherPage_;
     state.weatherScrollOffset = weatherScrollOffset_;
     state.setupOpen = setupOpen_;
+    state.initialSetup = wifi_ && wifi_->initialSetup();
+    if (updateState) state.setupPhoneConnected = setupOpen_ && state.initialSetup && wifi_->phoneConnected();
     state.setupActive = wifi_ && wifi_->active();
     state.setupSecondsRemaining = wifi_ ? wifi_->secondsRemaining(now) : 0;
     state.setupApReady = wifi_ && wifi_->apReady();
@@ -695,7 +691,7 @@ void RadarUi::tick() {
     if (wifi_) copyText(state.wifiSsid, sizeof(state.wifiSsid), wifi_->ssid());
     copyText(state.stationIp, sizeof(state.stationIp), WiFi.localIP().toString());
     copyText(state.setupIp, sizeof(state.setupIp), WiFi.softAPIP().toString());
-    state.wifiConnected = WiFi.status() == WL_CONNECTED;
+    state.wifiConnected = wifi_ && wifi_->connected();
     state.providerOk = state.aircraftReceived > 0;
     microRadarSmokeSetState(state);
     microRadarSmokeTick();
@@ -809,12 +805,16 @@ void RadarUi::handleTouch(uint32_t now) {
       if (setupOpen_) {
         const SetupAction action = setupActionAt(touchStartX_, touchStartY_);
         if (action == setupActionAt(lastTouchX_, lastTouchY_)) {
-          if (action == SetupAction::Back) setupOpen_ = false;
-          if (action == SetupAction::StartWifi && wifi_) {
-            if (wifi_->active()) wifi_->stopSetup();
+          const bool initial = wifi_ && wifi_->initialSetup();
+          const bool qr = initial && (wifi_->apReady() || wifi_->connected());
+          if (action == SetupAction::Back && !initial) setupOpen_ = false;
+          if (wifi_ && action == (qr ? SetupAction::Back : SetupAction::StartWifi)) {
+            if (wifi_->active() && !wifi_->connected()) wifi_->stopSetup();
             else wifi_->startSetup();
           }
-          if (action == SetupAction::RetryWifi && wifi_) wifi_->retrySavedNetwork();
+          if (action == SetupAction::RetryWifi && wifi_ && wifi_->hasSavedNetwork() &&
+              (!initial || (!wifi_->active() && !qr) || (!wifi_->connected() && wifi_->phoneConnected() && !wifi_->connecting())))
+            wifi_->retrySavedNetwork();
         }
         lastTouchActionMs_ = now;
       } else if (flightOpen_) {
@@ -824,7 +824,7 @@ void RadarUi::handleTouch(uint32_t now) {
         } else if (touchInDetailDismiss(touchStartX_,touchStartY_) && touchInDetailDismiss(lastTouchX_,lastTouchY_)) {
           flightOpen_=false;
           flightAutoOpened_=true;
-        } else if(!flightIdle_) flightView_=1-flightView_;
+        } else if(!flightIdle_) flightView_=(flightView_+1)%3;
         forceStateRefresh_=true;
         lastTouchActionMs_=now;
       } else if (briefingOpen_) {

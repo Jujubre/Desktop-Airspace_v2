@@ -21,25 +21,30 @@ namespace micro_radar {
 namespace {
 String sessionToken;
 String configImportBody;
-struct AtlasUpload { uint8_t* bytes; size_t received; bool failed; };
+struct AtlasUpload { uint8_t* bytes; size_t received,expected; bool failed; };
 std::atomic<bool> atlasBusy{false};
 std::atomic<uint8_t> atlasInstallState{0};
 void installAtlasTask(void* argument) {
-  auto* bytes=static_cast<uint8_t*>(argument);
+  auto* payload=static_cast<AtlasUpload*>(argument);
+  auto* bytes=payload->bytes;
+  const size_t length=payload->received;
+  free(payload);
   flight::Atlas atlas;
   atlasInstallState=2;
-  if(!atlas.open(bytes,flight::kAtlasBytes,[](){vTaskDelay(1);})) atlasInstallState=5;
+  const bool relief=length==flight::kReliefBytes;
+  auto cooperate=[](){vTaskDelay(1);};
+  if(!(relief ? flight::validRelief(bytes,length,cooperate) : atlas.open(bytes,length,cooperate))) atlasInstallState=5;
   else {
     atlasInstallState=3;
-    constexpr const char* temporary="/flight-atlas.tmp";
+    const char* temporary=relief?"/flight-relief.tmp":"/flight-atlas.tmp";
     File file=LittleFS.open(temporary,"w");
     bool ok=static_cast<bool>(file);
-    for(size_t offset=0;ok && offset<flight::kAtlasBytes;offset+=4096) {
-      const size_t count=min<size_t>(4096,flight::kAtlasBytes-offset);
+    for(size_t offset=0;ok && offset<length;offset+=4096) {
+      const size_t count=min<size_t>(4096,length-offset);
       ok=file.write(bytes+offset,count)==count;vTaskDelay(1);
     }
     file.close();
-    if(ok)ok=LittleFS.rename(temporary,flight::kAtlasPath);
+    if(ok)ok=LittleFS.rename(temporary,relief?flight::kReliefPath:flight::kAtlasPath);
     if(!ok)LittleFS.remove(temporary);
     atlasInstallState=ok?4:6;
   }
@@ -286,9 +291,9 @@ void applyStyleDefaults(AppConfig* cfg) {
   cfg->ordinalLabelColor = defaults.ordinalLabelColor;
 }
 
-const char kEmbeddedPanel[] PROGMEM =
-#include "web/SettingsPanel.inc"
-;
+const uint8_t kEmbeddedPanel[] PROGMEM = {
+#include "SettingsPanel.gz.inc"
+};
 }  // namespace
 
 void WebServerApp::begin(ConfigManager* config, RadarEngine* radar, MapPackageManager* maps, ProviderManager* providers, BriefingService* briefing, FlightService* flight, RemoteControlService* remote) {
@@ -340,11 +345,19 @@ void WebServerApp::begin(ConfigManager* config, RadarEngine* radar, MapPackageMa
     doc["adscHttpStatus"]=data.adscHttpStatus;
     doc["adscCheckedAt"]=data.adscCheckedAt;
     doc["source"]=flight::sourceUrl(data.source);
+    doc["adsbFiHttpStatus"]=data.adsbFiHttpStatus;
+    doc["adsbFiCheckedAt"]=data.adsbFiCheckedAt;
+    doc["fallbackHttpStatus"]=data.fallbackHttpStatus;
+    doc["fallbackCheckedAt"]=data.fallbackCheckedAt;
     doc["airframesHttpStatus"]=data.airframesHttpStatus;
     doc["airframesCheckedAt"]=data.airframesCheckedAt;
     doc["airframesNextAt"]=data.airframesNextAt;
     doc["pollIntervalSec"]=120;
     doc["airframesFlightId"]=data.airframesFlightId;
+    doc["departedAt"]=data.departedAt;
+    doc["departurePlan"]=data.departurePlan;
+    doc["arrivalPlan"]=data.arrivalPlan;
+    doc["arrivalEstimate"]=data.arrivalEstimate;
     doc["arrivedAt"]=data.arrivedAt;
     doc["arrivalHttpStatus"]=data.arrivalHttpStatus;
     doc["arrivalCheckedAt"]=data.arrivalCheckedAt;
@@ -352,10 +365,13 @@ void WebServerApp::begin(ConfigManager* config, RadarEngine* radar, MapPackageMa
     doc["routeIsReferenceOnly"]=true;
     doc["rendererRevision"]=microRadarSmokeRendererRevision();
     doc["atlasReady"]=microRadarSmokeAtlasReady();
+    doc["reliefReady"]=flightReliefLoaded();
     doc["globePreviewBuildUs"]=microRadarSmokeGlobePreviewMicros();
     doc["idleEarthFrames"]=microRadarSmokeIdleFrames();
     doc["idleEarthRenderUs"]=microRadarSmokeIdleMicros();
-    if (data.hasRoute) { doc["origin"]=data.origin; doc["destination"]=data.destination; }
+    if (data.hasRoute) { doc["origin"]=data.origin; doc["destination"]=data.destination;
+      doc["originCity"]=data.originCity;doc["destinationCity"]=data.destinationCity;
+      doc["originCountry"]=data.originCountry;doc["destinationCountry"]=data.destinationCountry; }
     if (data.hasPosition) {
       doc["latitude"]=data.position.latitude; doc["longitude"]=data.position.longitude;
       const uint32_t age=flight::positionAge(data,millis());
@@ -599,12 +615,12 @@ void WebServerApp::begin(ConfigManager* config, RadarEngine* radar, MapPackageMa
       [](AsyncWebServerRequest* req) {
         if(req->getResponse() || !requireLocalRemoteSetup(req))return;
         auto* upload=static_cast<AtlasUpload*>(req->_tempObject);
-        if(!upload || upload->failed || upload->received!=flight::kAtlasBytes) {
+        if(!upload || upload->failed || upload->received!=upload->expected) {
           req->send(400,"application/json","{\"ok\":false,\"error\":\"Invalid atlas size, header or checksum\"}");return;
         }
-        auto* bytes=upload->bytes;upload->bytes=nullptr;atlasInstallState=2;
-        if(xTaskCreate(installAtlasTask,"atlas_install",4096,bytes,1,nullptr)!=pdPASS) {
-          heap_caps_free(bytes);atlasBusy=false;atlasInstallState=6;req->send(503);return;
+        req->_tempObject=nullptr;atlasInstallState=2;
+        if(xTaskCreate(installAtlasTask,"atlas_install",4096,upload,1,nullptr)!=pdPASS) {
+          heap_caps_free(upload->bytes);free(upload);atlasBusy=false;atlasInstallState=6;req->send(503);return;
         }
         req->send(202,"application/json","{\"ok\":true,\"pending\":true}");
       },nullptr,
@@ -612,20 +628,21 @@ void WebServerApp::begin(ConfigManager* config, RadarEngine* radar, MapPackageMa
         if(req->getResponse())return;
         if(index==0) {
           if(!requireLocalRemoteSetup(req))return;
-          if(total!=flight::kAtlasBytes || req->contentType()!="application/octet-stream") {
+          if((!flight::atlasSize(total) && total!=flight::kReliefBytes) || req->contentType()!="application/octet-stream") {
             req->send(400,"application/json","{\"ok\":false,\"error\":\"Exact binary atlas required\"}");return;
           }
           if(atlasBusy.exchange(true)){req->send(409);return;}
           atlasInstallState=1;
           auto* upload=static_cast<AtlasUpload*>(calloc(1,sizeof(AtlasUpload)));req->_tempObject=upload;
           if(!upload){atlasBusy=false;atlasInstallState=6;req->send(503);return;}
-          upload->bytes=static_cast<uint8_t*>(heap_caps_malloc(flight::kAtlasBytes,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT));
+          upload->expected=total;
+          upload->bytes=static_cast<uint8_t*>(heap_caps_malloc(total,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT));
           req->onDisconnect([req](){auto* u=static_cast<AtlasUpload*>(req->_tempObject);if(u&&u->bytes){heap_caps_free(u->bytes);u->bytes=nullptr;atlasInstallState=6;atlasBusy=false;}});
           if(!upload->bytes){atlasBusy=false;atlasInstallState=6;req->send(503);return;}
         }
         auto* upload=static_cast<AtlasUpload*>(req->_tempObject);
         if(!upload || !upload->bytes)return;
-        if(index!=upload->received || len>flight::kAtlasBytes-upload->received){upload->failed=true;return;}
+        if(index!=upload->received || len>upload->expected-upload->received){upload->failed=true;return;}
         if(!upload->failed){memcpy(upload->bytes+index,data,len);upload->received+=len;}
       });
 
@@ -1093,28 +1110,38 @@ void WebServerApp::begin(ConfigManager* config, RadarEngine* radar, MapPackageMa
         "reboot", 2048, nullptr, 1, nullptr);
   });
 
-  server_.on("/", HTTP_GET, [](AsyncWebServerRequest* req) {
-    AsyncWebServerResponse* res = req->beginResponse_P(200, "text/html; charset=utf-8", kEmbeddedPanel);
+  // Use the radar origin so relative API calls still work after a captive probe.
+  auto portal = [](AsyncWebServerRequest* req) {
+    const IPAddress ip = WiFi.softAPIP();
+    const bool hotspot = (WiFi.getMode() & WIFI_AP) && req->client()->localIP() == ip;
+    const String address = ip.toString();
+    if (hotspot && (req->url() != "/" || (req->host() != address && req->host() != address + ":80"))) {
+      auto* response = req->beginResponse(302);
+      response->addHeader("Location", "http://" + address + "/");
+      response->addHeader("Cache-Control", "no-store");
+      req->send(response);
+      return;
+    }
+    if (req->url() != "/") {
+      req->redirect("/");
+      return;
+    }
+    auto* res = req->beginResponse(200, "text/html; charset=utf-8", kEmbeddedPanel, sizeof(kEmbeddedPanel));
+    res->addHeader("Content-Encoding", "gzip");
     res->addHeader("Cache-Control", "no-store");
     req->send(res);
-  });
-
-  server_.on("/generate_204", HTTP_GET, [](AsyncWebServerRequest* req) {
-    req->redirect("/");
-  });
-
-  server_.on("/fwlink", HTTP_GET, [](AsyncWebServerRequest* req) {
-    req->redirect("/");
-  });
+  };
+  for (const char* path : {"/", "/generate_204", "/fwlink", "/hotspot-detect.html", "/library/test/success.html", "/gen_204", "/connecttest.txt"})
+    server_.on(path, HTTP_GET, portal);
 
   server_.on("/favicon.ico", HTTP_GET, [](AsyncWebServerRequest* req) {
     req->send(204);
   });
 
   server_.serveStatic("/", LittleFS, "/www/").setDefaultFile("index.html");
-  server_.onNotFound([](AsyncWebServerRequest* req) {
+  server_.onNotFound([portal](AsyncWebServerRequest* req) {
     if (req->method() == HTTP_GET) {
-      req->redirect("/");
+      portal(req);
     } else {
       req->send(404, "application/json", "{\"error\":\"not found\"}");
     }

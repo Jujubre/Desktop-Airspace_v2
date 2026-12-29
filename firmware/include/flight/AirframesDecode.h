@@ -29,6 +29,17 @@ inline bool airframesIdentity(JsonObjectConst row,const Snapshot& data) {
   for (const char* field:fields) if (matches(field)) return true;
   return false;
 }
+inline void readFlightTimes(JsonVariantConst record,Snapshot& data,uint32_t epoch) {
+  const uint32_t day=dateEpoch(data.target.date);
+  auto update=[&](const char* field,uint32_t& value,bool actual) {
+    const auto stamp=airframesEpoch(record[field] | "");
+    if(stamp && stamp>=day && stamp<day+172800 && (!actual || stamp<=epoch))value=stamp;
+  };
+  update("departureTimeActual",data.departedAt,true);
+  update("departureTimeScheduled",data.departurePlan,false);
+  update("arrivalTimeScheduled",data.arrivalPlan,false);
+  update("arrivalTimeEstimated",data.arrivalEstimate,false);
+}
 inline bool applyFlightArrival(JsonVariantConst record,Snapshot& data,uint32_t epoch) {
   if (data.arrivedAt || !data.hex[0] || !data.airframesFlightId ||
       record["id"].as<uint64_t>()!=data.airframesFlightId) return false;
@@ -37,6 +48,7 @@ inline bool applyFlightArrival(JsonVariantConst record,Snapshot& data,uint32_t e
   const char* commercial=record["flight"] | "";
   auto matches=[&](const char* value){return sameFlightNumber(value,data.target.number) || sameFlightNumber(value,data.commercialFlight) || (data.callsign[0] && sameFlightNumber(value,data.callsign));};
   if((commercial[0] && !matches(commercial)) || (!matches(commercial) && !matches(record["flightIcao"] | "")))return false;
+  readFlightTimes(record,data,epoch);
   uint32_t stamp=airframesEpoch(record["arrivalTimeActual"] | "");
   if (!stamp) {
     const char* phase=record["phase"] | "",*source=record["phaseSource"] | "";
@@ -58,7 +70,15 @@ inline bool decodeAirframes(JsonVariantConst root,Snapshot& data,uint32_t now,ui
   for (JsonObjectConst row:rows) {
     if (!airframesIdentity(row,data) || !coordinate(row["latitude"],90) || !coordinate(row["longitude"],180)) continue;
     const uint32_t stamp=airframesEpoch(row["timestamp"] | "");
-    if (!stamp || stamp>epoch || epoch-stamp>86400 || (!data.hex[0] && (stamp<start || stamp>=start+86400))) continue;
+    if (!stamp || stamp>epoch || epoch-stamp>86400 || stamp<start) continue;
+    if (!data.airframesFlightId && stamp>=start+86400) {
+      const auto instance=row["flight"];
+      uint32_t departure=airframesEpoch(instance["departureTimeActual"] | "");
+      if (!departure) departure=airframesEpoch(instance["departureTimeScheduled"] | "");
+      if (departure) {
+        if (departure<start || departure>=start+86400 || departure>stamp)continue;
+      } else if (!data.hex[0] && !crossedMidnight(data,row["latitude"].as<double>(),row["longitude"].as<double>(),stamp))continue;
+    }
     if (!selected.isNull() && (strcasecmp(selected["airframe"]["icao"] | "",row["airframe"]["icao"] | "") ||
         selected["flight"]["id"].as<uint64_t>()!=row["flight"]["id"].as<uint64_t>())) {
       data.ambiguous=true;

@@ -257,7 +257,7 @@ void Application::begin() {
   const AppConfig cfg = config_.get();
 
   Serial.println("Application.begin: wifi");
-  wifi_.begin(cfg.wifiSsid, cfg.wifiPassword);
+  wifi_.begin(cfg.wifiSsid, cfg.wifiPassword, cfg.setupCompleted);
   configTime(0,0,"pool.ntp.org","time.google.com");
 
   Serial.println("Application.begin: radar");
@@ -309,7 +309,7 @@ void Application::loop() {
   if (now - lastWifiConfigCheckMs_ >= 1000) {
     lastWifiConfigCheckMs_ = now;
     const AppConfig cfg = config_.get();
-    wifi_.updateCredentials(cfg.wifiSsid, cfg.wifiPassword);
+    wifi_.updateCredentials(cfg.wifiSsid, cfg.wifiPassword, cfg.setupCompleted);
   }
   wifi_.tick(millis());
   if (wifi_.takeMenuRequest()) ui_.openSetup();
